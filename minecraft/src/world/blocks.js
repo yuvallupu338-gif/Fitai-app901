@@ -147,7 +147,7 @@ const TABLE = [
   { name: 'emerald_block', he: 'בלוק אזמרגד', tex: 'emerald_block', ...P(5, 'pickaxe', 3) },
   { name: 'lapis_block', he: 'בלוק לג׳ורד', tex: 'lapis_block', ...P(3, 'pickaxe', 2) },
   { name: 'redstone_block', he: 'בלוק רדסטון', tex: 'redstone_block', ...P(5, 'pickaxe', 2) },
-  { name: 'obsidian', he: 'אובסידיאן', tex: 'obsidian', ...P(50, 'pickaxe', 5) },
+  { name: 'obsidian', he: 'אובסידיאן', tex: 'obsidian', ...P(50, 'pickaxe', 4) },
 
   /* --- cold -------------------------------------------------------- */
   { name: 'snow_block', he: 'בלוק שלג', tex: 'snow', sound: 'snow', ...P(0.2, 'shovel') },
