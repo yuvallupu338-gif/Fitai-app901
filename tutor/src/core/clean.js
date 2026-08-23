@@ -108,20 +108,62 @@ export function stamp(v) {
  * A whole imported file
  * ------------------------------------------------------------------ */
 
+/** Loose equality, for matching a stated answer against a list of choices. */
+export function loose(s) {
+  return String(s === null || s === undefined ? '' : s)
+    .toLowerCase()
+    .replace(/["'`\u05F3\u05F4]/g, '')
+    .replace(/[.,;:!?]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Makes a multiple-choice question answerable, or stops it being one.
+ *
+ * The rule: a question whose correct answer is not among its choices is not a
+ * hard question, it is a broken one, and the learner blames themselves for it.
+ * A near-match — different spacing, a trailing full stop — is repaired to the
+ * exact choice text; anything else becomes an open question.
+ *
+ * It lives here rather than in ai/normalize.js because BOTH paths need it. It
+ * was in normalize.js alone, and the file-import path — which is the path
+ * somebody else writes — went around it.
+ *
+ * @returns {{kind: string, choices: string[], answer: string}}
+ */
+export function repairChoices(kind, rawChoices, answer) {
+  if (kind !== 'choice') return { kind: 'open', choices: [], answer };
+
+  const all = list(rawChoices, 12, LIMITS.choiceLen);
+  const hit = all.find((c) => loose(c) === loose(answer));
+
+  /*
+   * Capping keeps the correct answer.
+   *
+   * Taking the first N would silently drop it whenever a model put it last,
+   * and the question would then fall through to "open" — losing a perfectly
+   * good multiple choice for no reason but ordering.
+   */
+  let choices = all.slice(0, LIMITS.choices);
+  if (hit && !choices.includes(hit)) choices = choices.slice(0, LIMITS.choices - 1).concat([hit]);
+
+  if (choices.length < 2) return { kind: 'open', choices: [], answer };
+  if (!hit) return { kind: 'open', choices: [], answer };
+  return { kind: 'choice', choices, answer: hit };
+}
+
 function cleanExercise(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const prompt = text(raw.prompt, LIMITS.line);
   const answer = text(raw.answer, LIMITS.line);
   if (!prompt || !answer) return null;
-  let kind = oneOf(raw.kind, ['open', 'choice'], 'open');
-  let choices = list(raw.choices, LIMITS.choices, LIMITS.choiceLen);
-  if (kind === 'choice' && choices.length < 2) { kind = 'open'; choices = []; }
-  if (kind === 'open') choices = [];
+  const fixed = repairChoices(oneOf(raw.kind, ['open', 'choice'], 'open'), raw.choices, answer);
   return {
     prompt,
-    kind,
-    choices,
-    answer,
+    kind: fixed.kind,
+    choices: fixed.choices,
+    answer: fixed.answer,
     hint: text(raw.hint, 300),
     why: text(raw.why, LIMITS.line),
     // Carried through because the demo course grades locally against them.
@@ -184,9 +226,7 @@ function cleanReviewItem(raw) {
   const prompt = text(raw.prompt, LIMITS.line);
   const answer = text(raw.answer, LIMITS.line);
   if (!id || !prompt || !answer) return null;
-  let kind = oneOf(raw.kind, ['open', 'choice'], 'open');
-  let choices = list(raw.choices, LIMITS.choices, LIMITS.choiceLen);
-  if (kind === 'choice' && choices.length < 2) { kind = 'open'; choices = []; }
+  const fixed = repairChoices(oneOf(raw.kind, ['open', 'choice'], 'open'), raw.choices, answer);
   return {
     id,
     courseId: text(raw.courseId, 80),
@@ -194,9 +234,9 @@ function cleanReviewItem(raw) {
     lessonTitle: text(raw.lessonTitle, LIMITS.title),
     stepTitle: text(raw.stepTitle, 90),
     prompt,
-    kind,
-    choices: kind === 'choice' ? choices : [],
-    answer,
+    kind: fixed.kind,
+    choices: fixed.choices,
+    answer: fixed.answer,
     hint: text(raw.hint, 300),
     why: text(raw.why, LIMITS.line),
     strength: clampInt(raw.strength, 0, 10, 0),

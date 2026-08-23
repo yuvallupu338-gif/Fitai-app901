@@ -22,7 +22,9 @@ import { bar, footerNote } from './shell.js';
 
 export function render(root, ctx, opts) {
   const only = opts && opts.courseId ? opts.courseId : null;
-  const s = { queue: [], at: 0, phase: 'ask', picked: '', right: 0, total: 0 };
+  // `typed` is kept so the reveal can put what the learner wrote next to the
+  // answer. Self-grading against a box you have already lost is guesswork.
+  const s = { queue: [], at: 0, phase: 'ask', picked: '', typed: '', right: 0, total: 0 };
 
   build();
   paint();
@@ -55,6 +57,7 @@ export function render(root, ctx, opts) {
     const typed = h('textarea.textarea', {
       placeholder: 'ענה בראש, או כתוב כאן. אף אחד לא בודק את הניסוח.',
       'aria-label': item.prompt,
+      value: s.typed,
     });
 
     const choiceBox = h('div.choices', (item.choices || []).map((c, i) => h('button.choice', {
@@ -82,7 +85,7 @@ export function render(root, ctx, opts) {
       card,
       item.kind === 'choice' ? null : h('div.dock', h('div.toolbar',
         h('button.btn.primary.wide', {
-          onclick: () => { s.phase = 'check'; paint(); },
+          onclick: () => { s.typed = typed.value.trim(); s.phase = 'check'; paint(); },
         }, 'הראה לי את התשובה'))),
     ));
     focusStep(card);
@@ -103,7 +106,9 @@ export function render(root, ctx, opts) {
           type: 'button', disabled: true,
           class: c === item.answer ? 'right' : (c === s.picked ? 'picked-wrong' : ''),
         }, h('span.mk', c === item.answer ? '✓' : (c === s.picked ? '×' : '·')), h('span', c))))
-        : h('div.keypoint', md.inline(item.answer)),
+        : h('div',
+          s.typed ? h('div.note', h('b', 'מה שכתבת: '), s.typed) : null,
+          h('div.keypoint', md.inline(item.answer))),
       item.why ? h('p.lead', { style: { marginTop: '12px' } }, md.inline(item.why)) : null,
       h('div.fhint', `נראה שוב ${review.whenHe(review.dueAt(item.strength + 1))} אם תזכור אותו עכשיו.`),
     );
@@ -139,6 +144,7 @@ export function render(root, ctx, opts) {
     s.at += 1;
     s.phase = 'ask';
     s.picked = '';
+    s.typed = '';
     paint();
   }
 

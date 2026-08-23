@@ -113,8 +113,16 @@ function stubReply(body) {
       steps: [
         {
           title: 'הישיבה',
+          /*
+           * A lesson that talks about markup, and a lesson that has been
+           * talked into carrying markup, are the same bytes. Both must arrive
+           * as visible text: the app's safety here is textContent, not
+           * escaping, and this is what proves it in a real browser.
+           */
           explain: 'הגיטרה נשענת על הרגל הימנית, והגב ישר. אם אתה מתכופף לראות את המיתרים, '
-            + 'הכתף נסגרת והיד מאבדת טווח.',
+            + 'הכתף נסגרת והיד מאבדת טווח. '
+            + '<b>לא מודגש</b> <img src=x onerror="window.__pwned=1"> '
+            + '<script>window.__pwned=1</script>',
           key_point: 'הגב ישר, הגיטרה עולה אליך ולא להפך.',
           example: 'שב על כיסא בלי ידיות, שים את הגיטרה על הירך הימנית ותסתכל קדימה.',
           example_steps: ['רגליים על הרצפה', 'גיטרה על הירך', 'מבט קדימה'],
@@ -350,16 +358,42 @@ async function run() {
   check(text.includes('זוכר את זה'), 'review: the first item is asked');
   await shot(page, '09-review');
 
+  const readQueue = () => page.evaluate(() => {
+    const st = JSON.parse(localStorage.getItem('tutor.v1'));
+    return st.courses.flatMap((c) => c.review || [])
+      .map((x) => `${x.id}:${x.strength}:${x.due}`)
+      .sort();
+  });
+  const queueBefore = await readQueue();
+
   const reviewChoices = page.locator('.choice');
   if (await reviewChoices.count() > 0) {
     await reviewChoices.first().click();
+    await page.waitForTimeout(200);
+    await clickText(page, 'הבא', { exact: true });
   } else {
     await clickText(page, 'הראה לי את התשובה');
     await page.waitForTimeout(150);
     await clickText(page, 'ידעתי', { exact: true });
   }
-  await page.waitForTimeout(250);
-  check((await bodyText(page)).length > 0, 'review: answering advances the queue');
+  await page.waitForTimeout(300);
+
+  /*
+   * The point of a review is that answering it CHANGES the schedule. The
+   * earlier version of this check asserted the page still had text on it,
+   * which it would have had if the button did nothing at all.
+   */
+  const queueAfter = await readQueue();
+  check(queueAfter.join('|') !== queueBefore.join('|'),
+    'review: answering reschedules the item rather than leaving it where it was');
+  const moved = queueAfter.filter((x, i) => x !== (queueBefore[i] || ''));
+  check(moved.length >= 1, `review: something actually moved (${moved.length} item(s))`);
+  const stillDue = await page.evaluate(() => {
+    const st = JSON.parse(localStorage.getItem('tutor.v1'));
+    return st.courses.flatMap((c) => c.review || []).filter((x) => x.due <= Date.now()).length;
+  });
+  check(stillDue < queueBefore.length,
+    `review: the answered item is no longer due today (${stillDue} left of ${queueBefore.length})`);
 
   /* ---------------------------------------------------------------- *
    * B2. "I don't know" hands over the answer, and does not then ask for it
@@ -449,6 +483,27 @@ async function run() {
   await page.waitForTimeout(600);
   check((await bodyText(page)).includes('הישיבה'), 'generated lesson: the written lesson renders');
 
+  const markup = await page.evaluate(() => {
+    const card = document.querySelector('#app .card');
+    // Only what the MODEL's text could have produced. The app builds its own
+    // <b> for the key-point label, and that is markup this app wrote.
+    const fromModel = card ? card.querySelectorAll('.teach *') : [];
+    return {
+      text: card ? card.textContent : '',
+      injected: card ? card.querySelectorAll('script, img, iframe, object, svg').length : -1,
+      inProse: Array.from(fromModel).map((n) => n.tagName.toLowerCase()),
+      pwned: typeof window.__pwned,
+    };
+  });
+  check(markup.text.includes('<script>') && markup.text.includes('<b>לא מודגש</b>'),
+    'model text that looks like markup is shown as the characters it is');
+  check(markup.injected === 0,
+    `and no script, image or frame element exists anywhere in the card (found ${markup.injected})`);
+  check(markup.inProse.every((t) => t === 'strong' || t === 'code'),
+    `and the only elements inside the prose are the two md.js builds itself `
+    + `(found: ${markup.inProse.join(', ') || 'none'})`);
+  check(markup.pwned === 'undefined', 'and runs nothing');
+
   await clickText(page, 'תראה לי דוגמה');
   await page.waitForTimeout(150);
   await clickText(page, 'לתרגיל');
@@ -526,8 +581,22 @@ async function run() {
 
   const reteachReq = seenRequests.filter((r) => r.tool === 'reteach');
   check(reteachReq.length === 1, 're-teach: exactly one request was made');
-  check(/אנלוגיה|שלבים|קונקרטית/.test(JSON.stringify(reteachReq[0].body.messages)),
-    're-teach: the request names the angle to explain from');
+  /*
+   * The rotation starts at "concrete". Matching any of the three styles — which
+   * is what this asserted before — would have passed even if the app had sent
+   * a fixed string, or the wrong one, every time.
+   */
+  const reteachBody = JSON.stringify(reteachReq[0].body.messages);
+  check(reteachBody.includes('קונקרטית'),
+    're-teach: the first one asks for the first angle in the rotation');
+  check(!reteachBody.includes('אנלוגיה') && !reteachBody.includes('שלבים'),
+    're-teach: and only that one — the style sent is chosen, not listed');
+  const counter = await page.evaluate(() => {
+    const st = JSON.parse(localStorage.getItem('tutor.v1'));
+    return st.courses.map((c) => c.reteaches || 0);
+  });
+  check(counter.some((n) => n === 1),
+    `re-teach: the rotation counter advanced, so the next one asks for a different angle (${counter.join(', ')})`);
 
   const gradeReq = seenRequests.filter((r) => r.tool === 'grade_answer');
   check(gradeReq.length === 3,

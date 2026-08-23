@@ -33,7 +33,7 @@
  */
 
 import { AiError } from './client.js';
-import { LIMITS, text, list, oneOf, clampInt } from '../core/clean.js';
+import { LIMITS, text, list, oneOf, clampInt, repairChoices } from '../core/clean.js';
 
 /*
  * The primitives moved to core/clean.js when the settings screen learned to
@@ -44,16 +44,6 @@ import { LIMITS, text, list, oneOf, clampInt } from '../core/clean.js';
  * second copy that can drift.
  */
 export { LIMITS, text, list, oneOf, clampInt };
-
-/** Loose equality, for matching a stated answer against a list of choices. */
-function loose(s) {
-  return String(s === null || s === undefined ? '' : s)
-    .toLowerCase()
-    .replace(/["'`׳״]/g, '')
-    .replace(/[.,;:!?]+$/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
 
 /* ------------------------------------------------------------------ *
  * An exercise
@@ -74,34 +64,14 @@ export function exercise(raw, fallbackHint) {
   // being right.
   if (!prompt || !answer) return null;
 
-  let kind = oneOf(raw.kind, ['open', 'choice'], 'open');
-  let choices = list(raw.choices, LIMITS.choices, LIMITS.choiceLen);
-  let fixed = answer;
-
-  if (kind === 'choice') {
-    if (choices.length < 2) {
-      kind = 'open';
-      choices = [];
-    } else {
-      const hit = choices.find((c) => loose(c) === loose(answer));
-      if (hit) {
-        fixed = hit; // repair spacing or punctuation drift to the exact text
-      } else {
-        // Rule 2: an unanswerable multiple choice becomes an open question
-        // rather than a trap.
-        kind = 'open';
-        choices = [];
-      }
-    }
-  } else {
-    choices = [];
-  }
+  // Rule 2, shared with the file-import path — see core/clean.js.
+  const fixed = repairChoices(oneOf(raw.kind, ['open', 'choice'], 'open'), raw.choices, answer);
 
   return {
     prompt,
-    kind,
-    choices,
-    answer: fixed,
+    kind: fixed.kind,
+    choices: fixed.choices,
+    answer: fixed.answer,
     hint: text(raw.hint, 300) || text(fallbackHint, 300) || 'חשוב שוב על ההסבר — התשובה נמצאת בו.',
     why: text(raw.why, LIMITS.line),
   };
@@ -118,10 +88,11 @@ export function placement(raw, topic) {
     if (!q || typeof q !== 'object') continue;
     const body = text(q.q, LIMITS.line);
     if (!body) continue;
+    /* A placement question has no right answer, so there is nothing to repair
+       against — only the floor of two options and the cap. */
     let kind = oneOf(q.kind, ['open', 'choice'], 'open');
-    let choices = list(q.choices, LIMITS.choices, LIMITS.choiceLen);
+    let choices = kind === 'choice' ? list(q.choices, LIMITS.choices, LIMITS.choiceLen) : [];
     if (kind === 'choice' && choices.length < 2) { kind = 'open'; choices = []; }
-    if (kind === 'open') choices = [];
     questions.push({ id: `q${questions.length + 1}`, q: body, kind, choices, probes: text(q.probes, 160) });
     if (questions.length >= LIMITS.questions) break;
   }

@@ -126,11 +126,25 @@ node tools/build-single.js tutor/index.html dist/tutor.html
 the malformations that actually happen: a step with no exercise, a multiple
 choice whose right answer is not among its choices, a verdict with no reason, a
 mastery score of `"lots"`, a lesson thirty steps long, and a bidirectional
-override inside a sentence. It then asserts the promises hold anyway. Each of
-its checks was watched fail on a deliberate mutation of the code it covers
-before being trusted — remove the answer-in-choices rule, the hint fallback, the
-step-completeness rule, the character stripping, the second-miss re-teach, or
-the review graduation, and it fails in a way that names the missing rule.
+override inside a sentence. It runs the same battery down the file-import path,
+which is the one an attacker would control completely, and checks the other
+half too — that cleaning a legitimate course does not damage it. It sends a
+request through a stubbed vendor and reads what went on the wire, including
+what happens when a learner types the prompt's own fence delimiters. And it
+fills a fake localStorage until it refuses, to prove the app sheds the oldest
+lesson's prose and never the learner's answers.
+
+Each of its checks was watched fail on a deliberate mutation of the code it
+covers before being trusted — remove the answer-in-choices rule, the hint
+fallback, the step-completeness rule, the character stripping, the second-miss
+re-teach, the review graduation, the fence stripping, or the shed ordering, and
+it fails in a way that names the missing rule.
+
+It also reads the source rather than calling it, for the one guarantee that is
+a claim about code which does not exist: no `innerHTML`, no `insertAdjacentHTML`,
+no `eval`, no generated `on*` attribute, anywhere in `tutor/src`. That claim
+breaks by somebody adding a line, not by a value coming back wrong, so it is
+checked the only way it can be.
 
 `tutor-smoke.mjs` drives the app in Chromium twice: once on the demo course with
 no key at all, and once on a generated course with the vendor stubbed at the
@@ -138,9 +152,23 @@ network layer, so the real request building, the real normaliser and the real
 screens are exercised without spending anything. It asserts the things a
 screenshot cannot: that the exercise is not on screen while the explanation is,
 that a wrong answer produces a reason and a hint rather than a verdict, that a
-second miss offers a different explanation, that placement asks one question at
-a time, that finishing a lesson fills the review queue, and that a reload lands
-you back where you were.
+second miss offers a different explanation and asks for a specific new angle,
+that placement asks one question at a time, that answering a review actually
+reschedules it, that finishing a lesson fills the review queue, and that a
+reload lands you back where you were.
+
+One of its lessons is deliberately hostile: the stubbed model returns an
+explanation containing `<b>`, an `<img onerror=…>` and a `<script>` block. All
+three must appear on screen as the characters they are, create no elements, and
+run nothing. Replace `md.js`'s `textContent` with `innerHTML` and four separate
+assertions fail — including the browser's own report that the page's
+Content-Security-Policy refused the inline handler.
+
+It finishes on two things the happy path never reaches: a browser whose
+`localStorage.setItem` throws, where the app must still run a lesson for the
+session and say up front that nothing is being saved; and three narrow
+viewports, where the page must not scroll sideways and every visible button
+must stay tappable.
 
 Neither is sufficient. A lesson can satisfy every rule here and still be a bad
 lesson — the right shape around an explanation that does not explain. Open it

@@ -168,7 +168,22 @@ const demo = await load('tutor/src/data/demo.js');
     kind: 'choice', prompt: 'q', answer: 'a', choices: ['a', 'b', 'c', 'd', 'e', 'f', 'g'],
   });
   check(many.choices.length <= N.LIMITS.choices, 'choices are capped');
-  check(many.choices.includes('a'), 'capping never drops the right answer off the list');
+  check(many.choices.includes('a'), 'capping keeps the right answer when it is first');
+
+  /*
+   * The same question with the answer LAST. Taking the first four would drop
+   * it, and the question would then fall through to "open" — losing a good
+   * multiple choice for no reason but ordering. The earlier version of this
+   * check put the answer first and so proved nothing.
+   */
+  const late = N.exercise({
+    kind: 'choice', prompt: 'q', answer: 'g', choices: ['a', 'b', 'c', 'd', 'e', 'f', 'g'],
+  });
+  check(late.kind === 'choice', 'a capped question whose answer came last is still a choice');
+  check(late.choices.length <= N.LIMITS.choices, 'and still capped');
+  check(late.choices.includes('g'),
+    `capping never drops the right answer off the list (got: ${late.choices.join(', ')})`);
+  check(late.choices.includes('a'), 'while keeping distractors to choose between');
 }
 
 /* ------------------------------------------------------------------ *
@@ -656,6 +671,43 @@ const demo = await load('tutor/src/data/demo.js');
     'a hand-edited result is clamped rather than trusted');
   check(l0.body.steps[0].exercise.kind === 'open',
     'a one-option choice question becomes open on the file path too');
+
+  // The other half of rule 2, which the file path used to skip entirely.
+  const trap = clean.importedState({
+    courses: [{
+      id: 'c3',
+      topic: 'traps',
+      lessons: [{
+        id: 'l1',
+        title: 'lesson',
+        body: {
+          steps: [{
+            explain: 'explanation', example: 'example',
+            exercise: {
+              prompt: 'q', kind: 'choice', choices: ['a', 'b', 'c'], answer: 'd', hint: 'h',
+            },
+          }, {
+            explain: 'explanation', example: 'example',
+            exercise: {
+              prompt: 'q2', kind: 'choice', choices: ['a', 'b', 'c', 'd', 'e', 'f'], answer: 'F.',
+            },
+          }],
+        },
+      }],
+      review: [{
+        id: 'r1', prompt: 'q', kind: 'choice', choices: ['a', 'b'], answer: 'zzz',
+      }],
+    }],
+  });
+  const traps = trap.courses[0].lessons[0].body.steps;
+  check(traps[0].exercise.kind === 'open',
+    'an imported multiple choice whose answer is not among its choices becomes an open '
+    + 'question — the file path obeys the same rule the model path does');
+  check(traps[1].exercise.kind === 'choice' && traps[1].exercise.answer === 'f',
+    'and an imported near-match is repaired to the exact choice text, not discarded');
+  check(traps[1].exercise.choices.includes('f'), 'with the answer surviving the cap');
+  check(trap.courses[0].review[0].kind === 'open',
+    'an imported review item gets the same treatment: it is asked like a lesson exercise');
   const r0 = hostile.courses[1].review[0];
   check(r0.strength <= 10 && r0.due === 0, 'a hand-edited schedule is clamped');
 
@@ -865,6 +917,67 @@ function toWire(body) {
     'the demo obeys the same rule: never a bare verdict');
   check(demo.gradeLocally(ex, '').verdict === 'wrong', 'an empty answer does not pass');
   check(right.local === true, 'the screen can tell the learner this was a string comparison');
+}
+
+/* ------------------------------------------------------------------ *
+ * 13. The guarantee that is a property of the source, not of a value
+ * ------------------------------------------------------------------ */
+
+/*
+ * "This app never builds HTML from a string."
+ *
+ * Every other claim here is checked by calling something and looking at what
+ * comes back. This one cannot be: it is a claim about code that does not
+ * exist, and the way it breaks is somebody adding it. So it is checked by
+ * reading the source — the app's, not the tools' — for every API that turns a
+ * string into markup.
+ *
+ * It matters more here than in most apps. The screens display several thousand
+ * words per session that a model wrote from a prompt containing text the
+ * learner typed, and the reason that is safe is textContent, not escaping.
+ */
+{
+  const { readdirSync, readFileSync, statSync } = await import('node:fs');
+  const { join } = await import('node:path');
+
+  const BANNED = [
+    ['innerHTML', /\.innerHTML\s*=/],
+    ['outerHTML', /\.outerHTML\s*=/],
+    ['insertAdjacentHTML', /insertAdjacentHTML/],
+    ['document.write', /document\s*\.\s*write/],
+    ['eval', /(^|[^.\w])eval\s*\(/],
+    ['new Function', /new\s+Function\s*\(/],
+    ['a generated event-handler attribute', /setAttribute\s*\(\s*['"]on\w/],
+    ['javascript: URL', /['"]javascript:/],
+    ['DOMParser', /new\s+DOMParser/],
+    ['Range.createContextualFragment', /createContextualFragment/],
+  ];
+
+  const walk = (dir) => readdirSync(dir).flatMap((name) => {
+    const full = join(dir, name);
+    return statSync(full).isDirectory() ? walk(full) : [full];
+  });
+
+  const sources = walk(resolve(ROOT, 'tutor/src')).filter((f) => f.endsWith('.js'));
+  check(sources.length >= 18, `the scan found the app's modules (${sources.length})`);
+
+  for (const file of sources) {
+    const src = readFileSync(file, 'utf8');
+    const rel = file.slice(ROOT.length + 1);
+    for (const [name, re] of BANNED) {
+      check(!re.test(src), `${rel}: uses ${name} — the app must never turn a string into markup`);
+    }
+  }
+
+  // And the helper that could have offered a door: it does not have one.
+  const dom = readFileSync(resolve(ROOT, 'tutor/src/core/dom.js'), 'utf8');
+  check(!/k === 'html'/.test(dom),
+    "core/dom.js: the h() helper must not accept an `html:` attribute");
+  check(/createTextNode/.test(dom), 'core/dom.js: strings become text nodes');
+
+  const mdSrc = readFileSync(resolve(ROOT, 'tutor/src/core/md.js'), 'utf8');
+  check(/textContent/.test(mdSrc) && !/innerHTML/.test(mdSrc),
+    'core/md.js: the markup renderer builds elements and sets textContent');
 }
 
 /* ------------------------------------------------------------------ *

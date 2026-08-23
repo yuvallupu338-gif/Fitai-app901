@@ -19,7 +19,7 @@
      actually calls and nothing else, so a scripting bug could not beacon the
      key out to a third host. frame-ancestors is omitted on purpose — a meta tag
      ignores it, and writing it would only look like clickjacking was handled. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-WkuMCoE2dw0+RTqOe8I5AlmeRAfJpPpzI+5m/zv77NE='; style-src 'sha256-D0skbYDg4lcpysQ2ByThOzQlIoq7PeGcLmntIXWP7ZA='; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://api.anthropic.com https://api.deepseek.com; media-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-55IV6eK4WdIvFIRgh9qfna6dnXQpW6iDoKbFs1H6teA='; style-src 'sha256-D0skbYDg4lcpysQ2ByThOzQlIoq7PeGcLmntIXWP7ZA='; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://api.anthropic.com https://api.deepseek.com; media-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 
 <!-- The three faces are generated once at the repo root and shared, rather than
      a second 193 KB of the same base64 sitting in this folder. -->
@@ -941,20 +941,62 @@ function stamp(v) {
  * A whole imported file
  * ------------------------------------------------------------------ */
 
+/** Loose equality, for matching a stated answer against a list of choices. */
+function loose(s) {
+  return String(s === null || s === undefined ? '' : s)
+    .toLowerCase()
+    .replace(/["'`\u05F3\u05F4]/g, '')
+    .replace(/[.,;:!?]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Makes a multiple-choice question answerable, or stops it being one.
+ *
+ * The rule: a question whose correct answer is not among its choices is not a
+ * hard question, it is a broken one, and the learner blames themselves for it.
+ * A near-match — different spacing, a trailing full stop — is repaired to the
+ * exact choice text; anything else becomes an open question.
+ *
+ * It lives here rather than in ai/normalize.js because BOTH paths need it. It
+ * was in normalize.js alone, and the file-import path — which is the path
+ * somebody else writes — went around it.
+ *
+ * @returns {{kind: string, choices: string[], answer: string}}
+ */
+function repairChoices(kind, rawChoices, answer) {
+  if (kind !== 'choice') return { kind: 'open', choices: [], answer };
+
+  const all = list(rawChoices, 12, LIMITS.choiceLen);
+  const hit = all.find((c) => loose(c) === loose(answer));
+
+  /*
+   * Capping keeps the correct answer.
+   *
+   * Taking the first N would silently drop it whenever a model put it last,
+   * and the question would then fall through to "open" — losing a perfectly
+   * good multiple choice for no reason but ordering.
+   */
+  let choices = all.slice(0, LIMITS.choices);
+  if (hit && !choices.includes(hit)) choices = choices.slice(0, LIMITS.choices - 1).concat([hit]);
+
+  if (choices.length < 2) return { kind: 'open', choices: [], answer };
+  if (!hit) return { kind: 'open', choices: [], answer };
+  return { kind: 'choice', choices, answer: hit };
+}
+
 function cleanExercise(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const prompt = text(raw.prompt, LIMITS.line);
   const answer = text(raw.answer, LIMITS.line);
   if (!prompt || !answer) return null;
-  let kind = oneOf(raw.kind, ['open', 'choice'], 'open');
-  let choices = list(raw.choices, LIMITS.choices, LIMITS.choiceLen);
-  if (kind === 'choice' && choices.length < 2) { kind = 'open'; choices = []; }
-  if (kind === 'open') choices = [];
+  const fixed = repairChoices(oneOf(raw.kind, ['open', 'choice'], 'open'), raw.choices, answer);
   return {
     prompt,
-    kind,
-    choices,
-    answer,
+    kind: fixed.kind,
+    choices: fixed.choices,
+    answer: fixed.answer,
     hint: text(raw.hint, 300),
     why: text(raw.why, LIMITS.line),
     // Carried through because the demo course grades locally against them.
@@ -1017,9 +1059,7 @@ function cleanReviewItem(raw) {
   const prompt = text(raw.prompt, LIMITS.line);
   const answer = text(raw.answer, LIMITS.line);
   if (!id || !prompt || !answer) return null;
-  let kind = oneOf(raw.kind, ['open', 'choice'], 'open');
-  let choices = list(raw.choices, LIMITS.choices, LIMITS.choiceLen);
-  if (kind === 'choice' && choices.length < 2) { kind = 'open'; choices = []; }
+  const fixed = repairChoices(oneOf(raw.kind, ['open', 'choice'], 'open'), raw.choices, answer);
   return {
     id,
     courseId: text(raw.courseId, 80),
@@ -1027,9 +1067,9 @@ function cleanReviewItem(raw) {
     lessonTitle: text(raw.lessonTitle, LIMITS.title),
     stepTitle: text(raw.stepTitle, 90),
     prompt,
-    kind,
-    choices: kind === 'choice' ? choices : [],
-    answer,
+    kind: fixed.kind,
+    choices: fixed.choices,
+    answer: fixed.answer,
     hint: text(raw.hint, 300),
     why: text(raw.why, LIMITS.line),
     strength: clampInt(raw.strength, 0, 10, 0),
@@ -1135,6 +1175,8 @@ function importedState(raw) {
     "oneOf": oneOf,
     "clampInt": clampInt,
     "stamp": stamp,
+    "loose": loose,
+    "repairChoices": repairChoices,
     "importedState": importedState,
   };
 })();
@@ -2871,7 +2913,7 @@ __m["tutor/src/ai/normalize.js"] = (function () {
  */
 
 const { AiError } = __m["tutor/src/ai/client.js"];
-const { LIMITS, text, list, oneOf, clampInt } = __m["tutor/src/core/clean.js"];
+const { LIMITS, text, list, oneOf, clampInt, repairChoices } = __m["tutor/src/core/clean.js"];
 
 /*
  * The primitives moved to core/clean.js when the settings screen learned to
@@ -2882,16 +2924,6 @@ const { LIMITS, text, list, oneOf, clampInt } = __m["tutor/src/core/clean.js"];
  * second copy that can drift.
  */
 
-
-/** Loose equality, for matching a stated answer against a list of choices. */
-function loose(s) {
-  return String(s === null || s === undefined ? '' : s)
-    .toLowerCase()
-    .replace(/["'`׳״]/g, '')
-    .replace(/[.,;:!?]+$/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
 
 /* ------------------------------------------------------------------ *
  * An exercise
@@ -2912,34 +2944,14 @@ function exercise(raw, fallbackHint) {
   // being right.
   if (!prompt || !answer) return null;
 
-  let kind = oneOf(raw.kind, ['open', 'choice'], 'open');
-  let choices = list(raw.choices, LIMITS.choices, LIMITS.choiceLen);
-  let fixed = answer;
-
-  if (kind === 'choice') {
-    if (choices.length < 2) {
-      kind = 'open';
-      choices = [];
-    } else {
-      const hit = choices.find((c) => loose(c) === loose(answer));
-      if (hit) {
-        fixed = hit; // repair spacing or punctuation drift to the exact text
-      } else {
-        // Rule 2: an unanswerable multiple choice becomes an open question
-        // rather than a trap.
-        kind = 'open';
-        choices = [];
-      }
-    }
-  } else {
-    choices = [];
-  }
+  // Rule 2, shared with the file-import path — see core/clean.js.
+  const fixed = repairChoices(oneOf(raw.kind, ['open', 'choice'], 'open'), raw.choices, answer);
 
   return {
     prompt,
-    kind,
-    choices,
-    answer: fixed,
+    kind: fixed.kind,
+    choices: fixed.choices,
+    answer: fixed.answer,
     hint: text(raw.hint, 300) || text(fallbackHint, 300) || 'חשוב שוב על ההסבר — התשובה נמצאת בו.',
     why: text(raw.why, LIMITS.line),
   };
@@ -2956,10 +2968,11 @@ function placement(raw, topic) {
     if (!q || typeof q !== 'object') continue;
     const body = text(q.q, LIMITS.line);
     if (!body) continue;
+    /* A placement question has no right answer, so there is nothing to repair
+       against — only the floor of two options and the cap. */
     let kind = oneOf(q.kind, ['open', 'choice'], 'open');
-    let choices = list(q.choices, LIMITS.choices, LIMITS.choiceLen);
+    let choices = kind === 'choice' ? list(q.choices, LIMITS.choices, LIMITS.choiceLen) : [];
     if (kind === 'choice' && choices.length < 2) { kind = 'open'; choices = []; }
-    if (kind === 'open') choices = [];
     questions.push({ id: `q${questions.length + 1}`, q: body, kind, choices, probes: text(q.probes, 160) });
     if (questions.length >= LIMITS.questions) break;
   }
@@ -5031,7 +5044,9 @@ const { bar, footerNote } = __m["tutor/src/ui/shell.js"];
 
 function render(root, ctx, opts) {
   const only = opts && opts.courseId ? opts.courseId : null;
-  const s = { queue: [], at: 0, phase: 'ask', picked: '', right: 0, total: 0 };
+  // `typed` is kept so the reveal can put what the learner wrote next to the
+  // answer. Self-grading against a box you have already lost is guesswork.
+  const s = { queue: [], at: 0, phase: 'ask', picked: '', typed: '', right: 0, total: 0 };
 
   build();
   paint();
@@ -5064,6 +5079,7 @@ function render(root, ctx, opts) {
     const typed = h('textarea.textarea', {
       placeholder: 'ענה בראש, או כתוב כאן. אף אחד לא בודק את הניסוח.',
       'aria-label': item.prompt,
+      value: s.typed,
     });
 
     const choiceBox = h('div.choices', (item.choices || []).map((c, i) => h('button.choice', {
@@ -5091,7 +5107,7 @@ function render(root, ctx, opts) {
       card,
       item.kind === 'choice' ? null : h('div.dock', h('div.toolbar',
         h('button.btn.primary.wide', {
-          onclick: () => { s.phase = 'check'; paint(); },
+          onclick: () => { s.typed = typed.value.trim(); s.phase = 'check'; paint(); },
         }, 'הראה לי את התשובה'))),
     ));
     focusStep(card);
@@ -5112,7 +5128,9 @@ function render(root, ctx, opts) {
           type: 'button', disabled: true,
           class: c === item.answer ? 'right' : (c === s.picked ? 'picked-wrong' : ''),
         }, h('span.mk', c === item.answer ? '✓' : (c === s.picked ? '×' : '·')), h('span', c))))
-        : h('div.keypoint', md.inline(item.answer)),
+        : h('div',
+          s.typed ? h('div.note', h('b', 'מה שכתבת: '), s.typed) : null,
+          h('div.keypoint', md.inline(item.answer))),
       item.why ? h('p.lead', { style: { marginTop: '12px' } }, md.inline(item.why)) : null,
       h('div.fhint', `נראה שוב ${review.whenHe(review.dueAt(item.strength + 1))} אם תזכור אותו עכשיו.`),
     );
@@ -5148,6 +5166,7 @@ function render(root, ctx, opts) {
     s.at += 1;
     s.phase = 'ask';
     s.picked = '';
+    s.typed = '';
     paint();
   }
 
