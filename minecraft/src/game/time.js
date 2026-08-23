@@ -423,7 +423,14 @@ export function advance(env, dt, world, playerPos) {
   let brightness = luma(env.sunColor) * sunUp * 0.85 + luma(env.ambient) * 1.4;
   if (env.underground) brightness *= 0.18;
   if (env.underwater) brightness *= 0.55;
-  const target = clamp(0.42 / (0.10 + brightness), 0.55, 3.4);
+  /*
+   * The lower clamp is not a safety rail, it is the exposure of brightest
+   * daylight: at noon the heuristic wants 0.20 and this is what it actually
+   * gets, so this number alone sets how a sunlit frame is exposed. Measured
+   * against the renderer's own capture, 0.55 put a noon frame at a mean
+   * luminance of 0.29, which is a photograph taken a stop and a half under.
+   */
+  const target = clamp(0.42 / (0.10 + brightness), 0.85, 3.4);
 
   /* Brightening is faster than darkening, as it is in the eye. */
   const rate = target < env.exposureBase ? 0.55 : 0.28;

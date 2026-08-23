@@ -703,7 +703,24 @@ void main() {
   /* AO is a geometric term: it says how much of the *sky* a corner can see. It
    * has no business dimming a directional light that has already been tested
    * against a shadow map, so it multiplies ambient only. */
-  vec3 ambient = (skyAmb + blockAmb) * ao;
+  /*
+   * One bounce of sunlight.
+   *
+   * A shadow is not an absence of light, it is an absence of *direct* light —
+   * the ground in a tree's shadow at noon is still lit by everything around it
+   * that the sun can reach. Leaving that term out is what turns a shadow into
+   * a hole, and it is why the measured black area of this frame trebled the
+   * moment the cascades were switched on.
+   *
+   * The honest version is a second bounce integral nobody can afford. This is
+   * the approximation every shader pack makes instead: a flat fraction of the
+   * sun's colour, gated by how much sky the surface can see, and deliberately
+   * NOT gated by the shadow map — a shadowed surface is exactly the one that
+   * needs it.
+   */
+  vec3 indirect = uSunColor * gate * 0.17 * smoothstep(-0.05, 0.25, uSunDir.y);
+
+  vec3 ambient = (skyAmb + blockAmb + indirect) * ao;
 
   vec3 F0 = mix(vec3(0.04), albedo, metallic);
   vec3 diffuse = albedo * (1.0 - metallic);

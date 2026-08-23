@@ -118,7 +118,9 @@ ok(w.getLight(2, 81, 2).block === 0, 'and removing it takes the light with it');
 const saved = JSON.parse(JSON.stringify(w.save()));
 const w2 = new World(SEED);
 w2.load(saved);
-ok(Object.keys(saved.edits).length > 0, 'edits serialise');
+ok(Array.isArray(saved.chunks) && saved.chunks.length > 0,
+  `edits serialise (${saved.chunks ? saved.chunks.length : 0} chunk${saved.chunks && saved.chunks.length === 1 ? '' : 's'})`);
+ok(saved.seed === SEED, 'the seed round-trips');
 
 /* ---- biomes -------------------------------------------------------- */
 const bio = new Set();

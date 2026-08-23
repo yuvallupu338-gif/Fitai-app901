@@ -184,7 +184,6 @@ async function enterWorld(seed, mode, saved) {
     else if (kind === 'furnace') openInventory('furnace');
     else openInventory('inventory');
   });
-  game.interaction.on('break', () => game.player.onMined && game.player.onMined());
 
   /*
    * Generate and mesh the ring around spawn before the fade lifts. Dropping a
