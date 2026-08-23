@@ -18,6 +18,8 @@
  * have already read.
  */
 
+import { importedState } from './clean.js';
+
 const KEY = 'tutor.v1';
 
 const memory = { data: null };
@@ -43,13 +45,37 @@ function sheddable(data) {
   return out.sort((a, b) => a.at - b.at).map((x) => x.lesson);
 }
 
+/*
+ * Is this "the jar is full" or "there is no jar"?
+ *
+ * They throw from the same line and mean opposite things. A full jar is worth
+ * making room in. A browser that refuses storage outright — private mode, a
+ * blocking policy — will refuse the next write just as hard, so shedding every
+ * finished lesson's text against it destroys the session's content and buys
+ * nothing. The probe at load already answered the second question; the error
+ * name answers the first.
+ */
+function isQuota(e) {
+  if (!e) return false;
+  const name = String(e.name || '');
+  return name === 'QuotaExceededError'
+    || name === 'NS_ERROR_DOM_QUOTA_REACHED'
+    || e.code === 22 || e.code === 1014;
+}
+
 function write(data) {
   memory.data = data;
   const json = () => JSON.stringify(data);
   try {
     window.localStorage.setItem(KEY, json());
     return true;
-  } catch (e) { /* full, or refused outright — tell those two apart below */ }
+  } catch (e) {
+    if (!storageWorks || !isQuota(e)) {
+      // Nothing to make room in. The session still works in memory.
+      storageWorks = false;
+      return false;
+    }
+  }
 
   // Shed one finished lesson body at a time and retry. Mutating the live object
   // is the point: if it were a copy, memory and storage would disagree and the
@@ -224,7 +250,18 @@ export function importJson(text) {
   if (!body || typeof body !== 'object' || !Array.isArray(body.courses)) {
     return { ok: false, error: 'זה לא קובץ גיבוי של האפליקציה הזאת.' };
   }
-  state = normalize(body);
+  /*
+   * A file is not a model reply, and it is not this app's own output either —
+   * it is whatever somebody handed you. It goes through the same cleaning a
+   * generated lesson does, rebuilt field by field, before any screen sees it.
+   * Without this the one path into the app that skips ai/normalize.js is also
+   * the one path an attacker controls completely.
+   */
+  const clean = importedState(body);
+  if (!clean.courses.length) {
+    return { ok: false, error: 'לא מצאתי בקובץ קורס שאפשר לפתוח.' };
+  }
+  state = normalize(clean);
   const saved = write(state);
   emit();
   return saved ? { ok: true } : { ok: true, warn: 'נטען, אבל הדפדפן לא מרשה לשמור.' };

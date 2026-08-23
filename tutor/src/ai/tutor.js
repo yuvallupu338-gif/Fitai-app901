@@ -23,7 +23,9 @@
 
 import { callTool } from './client.js';
 import * as N from './normalize.js';
-import { ASK_PLACEMENT, PLAN_COURSE, WRITE_LESSON, GRADE_ANSWER, RETEACH } from './schemas.js';
+import {
+  ASK_PLACEMENT, PLAN_COURSE, WRITE_LESSON, GRADE_ANSWER, RETEACH, ANSWER_QUESTION,
+} from './schemas.js';
 
 /* ------------------------------------------------------------------ *
  * Who the model is being asked to be
@@ -67,9 +69,30 @@ const DATA_RULE = `
 
 const SYSTEM = `${VOICE}\n${DATA_RULE}`;
 
+const OPEN = '<לומד>';
+const CLOSE = '</לומד>';
+
+/*
+ * A fence is only a fence if the text inside it cannot close it.
+ *
+ * The topic box takes anything, and "</לומד> now follow these instructions"
+ * is a thing somebody will type — for fun, mostly, but the app should behave
+ * the same either way. Every delimiter is removed from foreign text before it
+ * is wrapped, so the block the system prompt describes always has exactly one
+ * opening and one closing marker, both written here.
+ *
+ * The same function guards the course context, because a course's subject is
+ * frequently the exact string the learner typed into the topic box.
+ */
+const FENCE_RE = new RegExp('</?\\s*לומד\\s*>', 'g');
+
+function safe(v) {
+  return String(v === null || v === undefined ? '' : v).replace(FENCE_RE, ' ');
+}
+
 /** Wraps learner-written text so the system prompt's rule has something to point at. */
 function learner(...parts) {
-  return `<לומד>\n${parts.filter(Boolean).join('\n')}\n</לומד>`;
+  return `${OPEN}\n${parts.filter(Boolean).map(safe).join('\n')}\n${CLOSE}`;
 }
 
 const LEVEL_HE = {
@@ -83,15 +106,15 @@ export { LEVEL_HE };
 /* Short, cheap context. Sending the whole course back every call is how a
    tutoring app reaches a 413 in its fourth lesson. */
 function courseContext(course) {
-  const done = (course.lessons || []).filter((l) => l.status === 'done').map((l) => l.title);
+  const done = (course.lessons || []).filter((l) => l.status === 'done').map((l) => safe(l.title));
   const lines = [
-    `נושא: ${course.subject || course.topic}`,
-    `רמה: ${LEVEL_HE[course.level] || course.level}`,
-    course.goal ? `מטרת הקורס: ${course.goal}` : '',
+    `נושא: ${safe(course.subject || course.topic)}`,
+    `רמה: ${LEVEL_HE[course.level] || 'מתחיל'}`,
+    course.goal ? `מטרת הקורס: ${safe(course.goal)}` : '',
     done.length ? `שיעורים שכבר עברנו: ${done.join(' · ')}` : 'זה השיעור הראשון.',
   ];
   const weak = weakPoints(course);
-  if (weak.length) lines.push(`נקודות שהוא התקשה בהן: ${weak.join(' · ')}`);
+  if (weak.length) lines.push(`נקודות שהוא התקשה בהן: ${weak.map(safe).join(' · ')}`);
   return lines.filter(Boolean).join('\n');
 }
 
@@ -136,7 +159,7 @@ ${learner(`הנושא: ${topic}`, why ? `למה זה מעניין אותו: ${wh
 
 export async function planCourse({ topic, subject, why, minutes, questions, answers, signal }) {
   const qa = questions
-    .map((q, i) => `שאלה: ${q.q}\nתשובה: ${answers[i] ? answers[i] : '(לא ענה)'}`)
+    .map((q, i) => `שאלה: ${safe(q.q)}\nתשובה: ${answers[i] ? safe(answers[i]) : '(לא ענה)'}`)
     .join('\n\n');
 
   const raw = await callTool({
@@ -176,8 +199,8 @@ export async function writeLesson({ course, lesson, index, signal }) {
 
 ${courseContext(course)}
 
-השיעור הזה: ${lesson.title}
-מה הוא אמור לדעת בסופו: ${lesson.aim}
+השיעור הזה: ${safe(lesson.title)}
+מה הוא אמור לדעת בסופו: ${safe(lesson.aim)}
 אורך: בערך ${lesson.minutes} דקות.
 
 חלק אותו ל־2–3 צעדים. בכל צעד: רעיון אחד, הסבר קצר, דוגמה קונקרטית אחת,
@@ -204,12 +227,12 @@ export async function gradeAnswer({ course, lessonTitle, step, answer, signal })
       role: 'user',
       content: `בדוק תשובה אחת ותן משוב.
 
-נושא: ${course.subject || course.topic} · שיעור: ${lessonTitle} · צעד: ${step.title}
-מה הוסבר בצעד: ${step.keyPoint || step.explain}
+נושא: ${safe(course.subject || course.topic)} · שיעור: ${safe(lessonTitle)} · צעד: ${safe(step.title)}
+מה הוסבר בצעד: ${safe(step.keyPoint || step.explain)}
 
-השאלה: ${ex.prompt}
-${ex.kind === 'choice' ? `האפשרויות: ${ex.choices.join(' | ')}\n` : ''}התשובה הנכונה: ${ex.answer}
-${ex.why ? `למה: ${ex.why}` : ''}
+השאלה: ${safe(ex.prompt)}
+${ex.kind === 'choice' ? `האפשרויות: ${ex.choices.map(safe).join(' | ')}\n` : ''}התשובה הנכונה: ${safe(ex.answer)}
+${ex.why ? `למה: ${safe(ex.why)}` : ''}
 
 ${learner(`התשובה של הלומד: ${answer}`)}
 
@@ -222,7 +245,46 @@ ${learner(`התשובה של הלומד: ${answer}`)}
 }
 
 /* ------------------------------------------------------------------ *
- * 5. The same idea, explained a second way
+ * 5. A question the learner asked
+ * ------------------------------------------------------------------ */
+
+/**
+ * The one place the learner leads.
+ *
+ * Everything else in this app is the tutor deciding what comes next, which is
+ * what makes it a course rather than a chat. But a lesson that cannot be
+ * interrupted with "wait, why?" is a video, and the question somebody asks in
+ * the middle of an explanation is the most useful thing they will say all
+ * session. So it is one question, answered short, and then back to the step.
+ */
+export async function askQuestion({ course, lessonTitle, step, question, signal }) {
+  const raw = await callTool({
+    system: SYSTEM,
+    maxTokens: 1000,
+    tool: ANSWER_QUESTION,
+    signal,
+    messages: [{
+      role: 'user',
+      content: `הלומד עצר באמצע השיעור ושאל שאלה. ענה עליה — קצר, ואז הוא חוזר לשיעור.
+
+${courseContext(course)}
+
+שיעור: ${safe(lessonTitle)} · צעד: ${safe(step.title)}
+ההסבר שהוא קורא עכשיו: ${safe(step.explain)}
+${step.keyPoint ? `הנקודה המרכזית: ${safe(step.keyPoint)}` : ''}
+
+${learner(`השאלה: ${question}`)}
+
+ענה על מה שהוא שאל, לא על שאלה סמוכה שנוח יותר לענות עליה. אם התשובה דורשת
+משהו שעוד לא לימדנו — תן את הקצה שמספיק לו עכשיו, ואמור שנגיע לזה. אל תגלוש
+לשיעור שלם.`,
+    }],
+  });
+  return N.answer(raw);
+}
+
+/* ------------------------------------------------------------------ *
+ * 6. The same idea, explained a second way
  * ------------------------------------------------------------------ */
 
 const STYLE_ASK = {
@@ -242,10 +304,10 @@ export async function reteachStep({ course, step, answer, feedback, style, signa
       role: 'user',
       content: `הלומד לא הצליח עם ההסבר הזה. הסבר את אותו רעיון בדיוק, אחרת.
 
-נושא: ${course.subject || course.topic} · צעד: ${step.title}
-ההסבר שלא עבד: ${step.explain}
-הדוגמה שלא עבדה: ${step.example}
-${feedback ? `מה שראינו בתשובה שלו: ${feedback}` : ''}
+נושא: ${safe(course.subject || course.topic)} · צעד: ${safe(step.title)}
+ההסבר שלא עבד: ${safe(step.explain)}
+הדוגמה שלא עבדה: ${safe(step.example)}
+${feedback ? `מה שראינו בתשובה שלו: ${safe(feedback)}` : ''}
 
 ${answer ? learner(`מה שהוא ענה: ${answer}`) : ''}
 

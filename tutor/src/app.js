@@ -35,6 +35,7 @@ let token = 0;
 let controller = null;
 let previous = { view: 'welcome', opts: null };
 let currentView = 'welcome';
+let currentOpts = null;
 
 const VIEWS = {
   welcome: welcome.render,
@@ -61,8 +62,14 @@ function go(view, opts) {
   // 'demo' is not a screen; it is a course that may need creating first.
   if (view === 'demo') return openDemo();
 
-  if (view !== currentView) previous = { view: currentView, opts: null };
+  /*
+   * One step of history, WITH its arguments. Remembering only the view name
+   * meant coming back from settings to a lesson re-entered whichever lesson
+   * the course happened to be pointing at, which is not where the reader was.
+   */
+  if (view !== currentView) previous = { view: currentView, opts: currentOpts };
   currentView = view;
+  currentOpts = opts || null;
 
   token += 1;
   if (controller) controller.abort();

@@ -138,6 +138,13 @@ function stubReply(body) {
       hint: '', model_answer: 'הימנית', mastery: 90,
     });
   }
+  if (tool === 'answer_question') {
+    return toolReply(tool, {
+      answer: 'כי המשקל של הגיטרה נופל קדימה, והרגל הימנית עוצרת אותו.',
+      example: 'נסה להרים את היד הימנית באוויר — אם הגיטרה נשארת במקום, הישיבה נכונה.',
+      relevance: 'on_topic',
+    });
+  }
   if (tool === 'reteach') {
     return toolReply(tool, {
       style: 'concrete',
@@ -300,6 +307,14 @@ async function run() {
   check(text.includes('מה למדנו כאן'), 'the summary says what was learned');
   check(text.includes('הצעד הבא'), 'the summary suggests what to do next');
   check(text.includes('בתור לחזרה'), 'the answered exercises entered the review queue');
+  /*
+   * Both steps were solved; one of them took two attempts. A learner who
+   * finished the lesson must not be shown a fraction below one for it.
+   */
+  check(text.includes('2/2'),
+    `the score counts steps solved, not answers given (summary said: ${
+      (text.match(/\d+\/\d+/) || ['nothing'])[0]})`);
+  check(!text.includes('דילגת'), 'a lesson nobody skipped does not claim they did');
   await shot(page, '08-summary');
 
   await clickText(page, 'לתוכנית', { exact: true });
@@ -345,6 +360,31 @@ async function run() {
   }
   await page.waitForTimeout(250);
   check((await bodyText(page)).length > 0, 'review: answering advances the queue');
+
+  /* ---------------------------------------------------------------- *
+   * B2. "I don't know" hands over the answer, and does not then ask for it
+   * ---------------------------------------------------------------- */
+
+  await page.evaluate(() => localStorage.removeItem('tutor.v1'));
+  await page.goto(base, { waitUntil: 'networkidle' });
+  await page.waitForTimeout(200);
+  await clickText(page, 'פתח קורס הדגמה');
+  await page.waitForTimeout(200);
+  await clickText(page, 'להתחיל את השיעור הראשון');
+  await page.waitForTimeout(200);
+  await clickText(page, 'תראה לי דוגמה');
+  await page.waitForTimeout(150);
+  await clickText(page, 'לתרגיל');
+  await page.waitForTimeout(150);
+  await clickText(page, 'לא יודע');
+  await page.waitForTimeout(300);
+  text = await bodyText(page);
+  check(text.includes('lucky = 7'), '"I do not know": the answer is handed over');
+  check(await page.locator('button:has-text("נסה שוב")').count() === 0,
+    '"I do not know": it does not then ask you to type back the answer on screen');
+  check(await page.locator('button:has-text("הסבר לי אחרת")').count() > 0,
+    '"I do not know": what it offers instead is the other explanation');
+  await shot(page, '14-dont-know');
 
   /* ---------------------------------------------------------------- *
    * C. A generated course, with the vendor stubbed
@@ -438,13 +478,61 @@ async function run() {
     're-teach: it ends in an easier exercise, so there is a win to be had');
   await shot(page, '13-reteach');
 
+  // The one control that belongs to the learner rather than the tutor.
+  await page.locator('button:has-text("שאל את המורה")').first().click();
+  await page.waitForTimeout(250);
+  check((await page.locator('.modal-box').count()) === 1, 'question: the box opens');
+  await page.locator('.modal-box textarea').first().fill('למה דווקא הרגל הזאת?');
+  await page.locator('.modal-box button:has-text("שאל")').first().click();
+  await page.waitForTimeout(400);
+  const modalText = await page.locator('.modal-box').innerText();
+  check(modalText.includes('נופל קדימה'), 'question: the answer is shown');
+  check(modalText.includes('למה דווקא הרגל'), 'question: next to what was asked');
+  const qReq = seenRequests.filter((r) => r.tool === 'answer_question');
+  check(qReq.length === 1, 'question: exactly one request');
+  check(JSON.stringify(qReq[0].body.messages).includes('למה דווקא הרגל'),
+    'question: the learner text reaches the model');
+  await shot(page, '16-question');
+  await page.locator('.modal-box button:has-text("נמשיך")').first().click();
+  await page.waitForTimeout(250);
+  check((await page.locator('.modal-box').count()) === 0, 'question: closing returns you to the step');
+  check((await bodyText(page)).includes('מגש'), 'question: and the step is where you left it');
+
+  /*
+   * Finish the re-taught step, then read the schedule it produced. An idea
+   * that took two explanations and three tries must not come back in three
+   * days as though it had been understood first time.
+   */
+  gradeQueue.push({
+    verdict: 'correct', opening: 'עכשיו כן.', why: 'בדיוק — היד השנייה פנויה.',
+    hint: '', model_answer: 'הימנית', mastery: 70,
+  });
+  await clickText(page, 'תרגיל קל יותר');
+  await page.waitForTimeout(200);
+  await page.locator('.choice').filter({ hasText: 'הימנית' }).first().click();
+  await clickText(page, 'בדוק את התשובה');
+  await page.waitForTimeout(400);
+  check((await bodyText(page)).includes('נכון'), 'the easier exercise is graded');
+
+  const scheduled = await page.evaluate(() => {
+    const st = JSON.parse(localStorage.getItem('tutor.v1'));
+    const items = st.courses.flatMap((c) => c.review || []);
+    return items.map((x) => ({ id: x.id, strength: x.strength }));
+  });
+  check(scheduled.length >= 1, 'the answered step is in the review queue');
+  check(scheduled.every((x) => x.strength === 0),
+    'an idea that needed a re-teach comes back tomorrow, not in three days '
+    + `(strengths: ${scheduled.map((x) => x.strength).join(', ')})`);
+
   const reteachReq = seenRequests.filter((r) => r.tool === 'reteach');
   check(reteachReq.length === 1, 're-teach: exactly one request was made');
   check(/אנלוגיה|שלבים|קונקרטית/.test(JSON.stringify(reteachReq[0].body.messages)),
     're-teach: the request names the angle to explain from');
 
   const gradeReq = seenRequests.filter((r) => r.tool === 'grade_answer');
-  check(gradeReq.length === 2, 'grading: one request per attempt, no duplicates');
+  check(gradeReq.length === 3,
+    `grading: one request per attempt and no more — two misses and the easier retry `
+    + `(got ${gradeReq.length})`);
   const graded = JSON.stringify(gradeReq[0].body.messages);
   check(graded.includes('<'), 'grading: the learner answer is fenced as data');
 
@@ -452,7 +540,78 @@ async function run() {
   check(lessonReq && lessonReq.body.max_tokens >= 2000, 'a lesson request has room to be a lesson');
 
   /* ---------------------------------------------------------------- *
-   * D. The policy held throughout
+   * C2. The narrow phone
+   * ---------------------------------------------------------------- */
+
+  /*
+   * 320 CSS pixels is an iPhone SE in landscape-blind portrait and the floor
+   * this repo builds to. Two things break first at that width: a code block
+   * pushes the page itself sideways, and a row of buttons in the dock stops
+   * being tappable.
+   */
+  for (const width of [320, 360, 414]) {
+    await page.setViewportSize({ width, height: 780 });
+    await page.waitForTimeout(200);
+    const overflow = await page.evaluate(() => ({
+      doc: document.documentElement.scrollWidth,
+      view: document.documentElement.clientWidth,
+    }));
+    check(overflow.doc <= overflow.view + 1,
+      `${width}px: the page itself does not scroll sideways (${overflow.doc} vs ${overflow.view})`);
+
+    const small = await page.evaluate(() => Array.from(document.querySelectorAll('.dock button, .btn'))
+      .filter((b) => b.offsetParent !== null)
+      .map((b) => Math.round(b.getBoundingClientRect().height))
+      .filter((hgt) => hgt < 38));
+    check(small.length === 0, `${width}px: every visible button is tappable (short ones: ${small.join(', ')})`);
+  }
+  await shot(page, '15-narrow');
+  await page.setViewportSize({ width: 430, height: 900 });
+
+  /* ---------------------------------------------------------------- *
+   * D. A browser that refuses to store anything
+   * ---------------------------------------------------------------- */
+
+  /*
+   * Private browsing, a full quota, some enterprise policies: setItem throws.
+   * The app must still work for the session — refusing to run would help
+   * nobody — and must say so BEFORE somebody answers three placement questions
+   * they are about to lose.
+   */
+  const sealed = await browser.newContext();
+  const sealedPage = await sealed.newPage({ viewport: { width: 430, height: 900 } });
+  const sealedErrors = [];
+  sealedPage.on('pageerror', (e) => sealedErrors.push(String(e && e.message)));
+  await sealedPage.addInitScript(() => {
+    const throwing = {
+      getItem: () => null,
+      setItem: () => { throw new Error('QuotaExceededError'); },
+      removeItem: () => { throw new Error('QuotaExceededError'); },
+      key: () => null,
+      clear: () => {},
+      length: 0,
+    };
+    Object.defineProperty(window, 'localStorage', { get: () => throwing, configurable: true });
+  });
+  await sealedPage.goto(base, { waitUntil: 'networkidle' });
+  await sealedPage.waitForTimeout(300);
+  const sealedText = await sealedPage.locator('#app').innerText();
+  check(sealedText.includes('מה תרצה ללמוד'), 'no storage: the app still opens');
+  check(sealedText.includes('גלישה פרטית'),
+    'no storage: it says so up front rather than after a lost course');
+
+  await sealedPage.locator('button:has-text("פתח קורס הדגמה")').first().click();
+  await sealedPage.waitForTimeout(300);
+  await sealedPage.locator('button:has-text("להתחיל את השיעור הראשון")').first().click();
+  await sealedPage.waitForTimeout(300);
+  check((await sealedPage.locator('#app').innerText()).includes('הסבר'),
+    'no storage: a lesson still runs for the session');
+  check(sealedErrors.length === 0,
+    `no storage: nothing throws (got: ${sealedErrors.slice(0, 2).join(' | ')})`);
+  await sealed.close();
+
+  /* ---------------------------------------------------------------- *
+   * E. The policy held throughout
    * ---------------------------------------------------------------- */
 
   const csp = await page.evaluate(() => window.__csp || []);

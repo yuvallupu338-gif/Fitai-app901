@@ -19,8 +19,14 @@
   /* type colours */
   --chalk: #ECF1FA;
   --dim: #9AA8C6;
-  /* 4.6:1 on --card, which is the darkest surface body text ever lands on. */
-  --dimmer: #8494B4;
+  /*
+   * 4.7:1 on --card-3, which is the LIGHTEST surface secondary text lands on
+   * and therefore the worst case — a focused input's background. It measures
+   * better on every darker surface. The previous value cleared AA on the card
+   * and quietly failed it inside a focused field, which is exactly where
+   * somebody is reading a placeholder.
+   */
+  --dimmer: #8E9DBC;
 
   /* accents */
   --violet: #A99BFF;
@@ -43,6 +49,13 @@
   /* type */
   --display: "Secular One", system-ui, sans-serif;
   --body: "Assistant", system-ui, sans-serif;
+  /*
+   * Latin only: the embedded IBM Plex Mono subset carries no Hebrew, so a
+   * Hebrew eyebrow or tag falls through to the system stack and is spaced
+   * rather than monospaced. That is the look this repo's design language
+   * already uses for those labels, and it is a fallback rather than an
+   * accident — worth knowing before adding tracking to anything longer.
+   */
   --mono: "IBM Plex Mono", ui-monospace, monospace;
 
   /* geometry */

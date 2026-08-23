@@ -55,6 +55,7 @@ structural, it was:
 | Simple language | the system prompt in `ai/tutor.js`, and nothing else — this is the one rule a schema cannot hold |
 | A short summary at the end | `summary` is required on every lesson, and the last screen is the summary |
 | Suggest the next step | `next` is required, and it is the primary button on that screen |
+| Let me ask my own question | one link on every teaching screen; `answer_question` answers it short and hands you back to the step you were on |
 
 The two that code cannot enforce — simple language, and a hint that nudges
 rather than answers — are the two worth reading critically when you use it.
@@ -97,7 +98,9 @@ cannot make.
 tutor/
   index.html
   src/
-    core/     dom helpers, storage, and the four-thing markup renderer
+    core/     dom helpers, storage, the four-thing markup renderer, and
+              clean.js — the character rules both the model path and the
+              file-import path go through
     ai/       provider table, the network client, the schemas, the prompts,
               and normalize.js — the layer nothing skips
     engine/   pace.js (what happens after an answer), review.js (the schedule)
@@ -165,9 +168,20 @@ learner typed:
   `textContent`. There is no `innerHTML` in `tutor/`.
 - **Bidirectional overrides are stripped.** In a right-to-left page, `U+202E`
   and its relatives re-order the characters after them, which is a way to
-  display one answer and store another. `normalize.js` removes them along with
+  display one answer and store another. `core/clean.js` removes them along with
   the control and zero-width characters, and leaves everything else — including
   angle brackets, so a lesson about HTML can show a tag.
+- **A file is cleaned like a model reply.** Loading a course from JSON is the
+  one path into the app that does not pass a model, and it is the one an
+  attacker would control completely. `core/clean.js` rebuilds an imported state
+  field by field: nothing is copied across, every string goes through the same
+  stripping and capping a generated lesson does, and a file whose `lessons` is
+  the word `"yes"` produces an empty course rather than a screen that throws.
+- **The prompt fence cannot be closed from inside.** Everything the learner
+  typed reaches the model inside one delimited block that the system prompt
+  describes as data. The delimiters are removed from the text before it is
+  wrapped, so the block always has exactly one opening and one closing marker,
+  and both were written by the app.
 
 The key is still on a shared origin. The policies make it much harder to get
 script running on any of the four pages, but the honest fix for a billable
@@ -177,6 +191,19 @@ anywhere on this origin is a key-disclosure bug.
 The app can copy a key FitAI already stored, because they share that jar — but
 only when you click the button that says so. Adopting a neighbour's credential
 silently would be the wrong lesson for an app about learning.
+
+## Asking it something
+
+Every teaching screen carries one link: *משהו לא ברור? שאל את המורה*. It takes a
+single question, answers it in a few sentences, says so if the answer is really
+a later lesson, and hands you back to exactly the step you were on. It is the
+only place in the app where the learner leads rather than the course — which is
+the point of having it, and the reason it is one question rather than a chat
+window.
+
+It needs a model, so it is the one thing the demo course cannot do without a
+key. There are no pre-written answers, and inventing one would be the app doing
+exactly what it warns the model against.
 
 ## Scope
 

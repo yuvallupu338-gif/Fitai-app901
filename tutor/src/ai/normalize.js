@@ -27,95 +27,23 @@
  *    always carries a hint. A bare verdict with nothing after it is the one
  *    thing this app must never say, so when a model returns exactly that, the
  *    fallback text below is what the learner sees instead.
+ *
+ * The character-level cleaning these rules sit on top of lives in
+ * core/clean.js, which the file-import path uses too.
  */
 
 import { AiError } from './client.js';
-
-/* Caps. Named, exported, and asserted by tools/tutor-audit.mjs, so a model
-   that returns something enormous cannot fill the screen or the storage. */
-export const LIMITS = {
-  title: 120,
-  line: 400,
-  prose: 1600,
-  bullet: 260,
-  choices: 4,
-  choiceLen: 200,
-  steps: 4,
-  lessons: 8,
-  questions: 3,
-  summary: 4,
-  walk: 5,
-};
-
-/* ------------------------------------------------------------------ *
- * Primitives
- * ------------------------------------------------------------------ */
+import { LIMITS, text, list, oneOf, clampInt } from '../core/clean.js';
 
 /*
- * Control characters, zero-width characters, and the bidirectional overrides.
- *
- * The controls do nothing visible and wreck a screen reader. The overrides do
- * something worse in an app that is right-to-left by default: U+202E and its
- * relatives re-order the characters that follow them, so a line can be made to
- * display in an order it is not written in — which in a tutor is a way to show
- * one answer and grade another. Tabs and newlines are deliberately not in the
- * set, because a code example is made of them.
- *
- * Built from a string rather than written as a literal so that every character
- * in this source file is one you can see.
+ * The primitives moved to core/clean.js when the settings screen learned to
+ * load a course from a file: a JSON file is foreign text too, and it reaches
+ * the same screens without passing a model. They are re-exported here because
+ * this is still where the rest of the app — and tools/tutor-audit.mjs — expects
+ * to find them, and because a second copy of a character-stripping rule is a
+ * second copy that can drift.
  */
-const STRIP = new RegExp(
-  '[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F'
-  + '\\u200B-\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF]', 'g');
-
-/**
- * A model's string, made safe to display and to store.
- *
- * Nothing here strips angle brackets: this app never builds HTML from a string
- * (see core/md.js), so a tag named inside an explanation about HTML must
- * survive as the characters it is.
- */
-export function text(v, max) {
-  let s = v;
-  if (typeof s === 'number' && Number.isFinite(s)) s = String(s);
-  if (typeof s !== 'string') return '';
-  const cleaned = s
-    .replace(/\r\n?/g, '\n')
-    .replace(STRIP, '')
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-  const cap = max || LIMITS.line;
-  return cleaned.length > cap ? `${cleaned.slice(0, cap).trim()}…` : cleaned;
-}
-
-export function list(v, maxItems, maxLen) {
-  if (!Array.isArray(v)) return [];
-  const out = [];
-  const seen = new Set();
-  for (const item of v) {
-    const t = text(item, maxLen || LIMITS.bullet);
-    if (!t) continue;
-    const k = t.toLowerCase();
-    if (seen.has(k)) continue; // a duplicated choice is a bug the learner sees
-    seen.add(k);
-    out.push(t);
-    if (out.length >= (maxItems || 6)) break;
-  }
-  return out;
-}
-
-export function oneOf(v, allowed, fallback) {
-  const t = typeof v === 'string' ? v.trim().toLowerCase() : '';
-  return allowed.includes(t) ? t : fallback;
-}
-
-export function clampInt(v, lo, hi, fallback) {
-  const raw = v === null || v === undefined ? '' : v;
-  const n = typeof raw === 'number' ? raw : parseInt(String(raw).replace(/[^\d-]/g, ''), 10);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.min(hi, Math.max(lo, Math.round(n)));
-}
+export { LIMITS, text, list, oneOf, clampInt };
 
 /** Loose equality, for matching a stated answer against a list of choices. */
 function loose(s) {
@@ -296,6 +224,23 @@ export function feedback(raw) {
     hint,
     modelAnswer: text(r.model_answer, 500),
     mastery: clampInt(r.mastery, 0, 100, verdict === 'correct' ? 80 : (verdict === 'partly' ? 50 : 25)),
+  };
+}
+
+/* ------------------------------------------------------------------ *
+ * An answer to a question the learner asked
+ * ------------------------------------------------------------------ */
+
+export function answer(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const body = text(r.answer, 900);
+  // A question that comes back with nothing is worse than an error, because
+  // the learner is left believing they asked something stupid.
+  if (!body) throw new AiError('unusable', 'לא קיבלתי תשובה לשאלה. נסה לנסח אותה אחרת.');
+  return {
+    text: body,
+    example: text(r.example, LIMITS.prose),
+    relevance: oneOf(r.relevance, ['on_topic', 'ahead', 'off_topic'], 'on_topic'),
   };
 }
 

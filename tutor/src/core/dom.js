@@ -35,6 +35,17 @@ export function h(spec, attrs, ...children) {
       else if (k === 'style' && typeof v === 'object') Object.assign(node.style, v);
       else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2).toLowerCase(), v);
       else if (k === 'text') node.textContent = v;
+      /*
+       * `value` on a form control is set as a PROPERTY.
+       *
+       * setAttribute('value') sets the *default* value, which then sits in the
+       * element's serialised markup — so the settings screen would have written
+       * the API key into the DOM where any innerHTML read picks it up. The
+       * property is also the one the browser keeps in sync with what the user
+       * types. `'value' in node` is true for inputs, textareas, selects and
+       * options, and false for the elements where value really is an attribute.
+       */
+      else if (k === 'value' && 'value' in node) node.value = v;
       else if (v === true) node.setAttribute(k, '');
       else node.setAttribute(k, v);
     }

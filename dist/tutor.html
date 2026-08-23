@@ -19,7 +19,7 @@
      actually calls and nothing else, so a scripting bug could not beacon the
      key out to a third host. frame-ancestors is omitted on purpose — a meta tag
      ignores it, and writing it would only look like clickjacking was handled. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-JpeLfSQ9FDj8RMhGpUNbJ77RB1J3mtvBem9jYGLz14Q='; style-src 'sha256-vPo1WInuc5yoa4K1EpiMmU/1LoQ8Pv2t2N5AZRYh4lw='; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://api.anthropic.com https://api.deepseek.com; media-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-WkuMCoE2dw0+RTqOe8I5AlmeRAfJpPpzI+5m/zv77NE='; style-src 'sha256-D0skbYDg4lcpysQ2ByThOzQlIoq7PeGcLmntIXWP7ZA='; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://api.anthropic.com https://api.deepseek.com; media-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 
 <!-- The three faces are generated once at the repo root and shared, rather than
      a second 193 KB of the same base64 sitting in this folder. -->
@@ -147,8 +147,14 @@
   /* type colours */
   --chalk: #ECF1FA;
   --dim: #9AA8C6;
-  /* 4.6:1 on --card, which is the darkest surface body text ever lands on. */
-  --dimmer: #8494B4;
+  /*
+   * 4.7:1 on --card-3, which is the LIGHTEST surface secondary text lands on
+   * and therefore the worst case — a focused input's background. It measures
+   * better on every darker surface. The previous value cleared AA on the card
+   * and quietly failed it inside a focused field, which is exactly where
+   * somebody is reading a placeholder.
+   */
+  --dimmer: #8E9DBC;
 
   /* accents */
   --violet: #A99BFF;
@@ -171,6 +177,13 @@
   /* type */
   --display: "Secular One", system-ui, sans-serif;
   --body: "Assistant", system-ui, sans-serif;
+  /*
+   * Latin only: the embedded IBM Plex Mono subset carries no Hebrew, so a
+   * Hebrew eyebrow or tag falls through to the system stack and is spaced
+   * rather than monospaced. That is the look this repo's design language
+   * already uses for those labels, and it is a fallback rather than an
+   * accident — worth knowing before adding tracking to anything longer.
+   */
   --mono: "IBM Plex Mono", ui-monospace, monospace;
 
   /* geometry */
@@ -310,7 +323,14 @@ footer {
  * Cards and sections
  * ------------------------------------------------------------------ */
 
+/*
+ * scroll-margin-top clears the sticky top bar. focusStep() scrolls a freshly
+ * rendered card to the top of the viewport, and without this the bar sits on
+ * top of the first line of it — which on the explanation screen is the title
+ * of the thing being explained.
+ */
 .card {
+  scroll-margin-top: 66px;
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: var(--r);
@@ -365,11 +385,13 @@ footer {
 .btn.sm { min-height: 38px; padding: 0 14px; font-size: 13.5px; font-weight: 600; }
 .btn.danger { color: var(--rose); border-color: var(--rose-deep); }
 
+/* A text button, but still something a thumb can hit. */
 .linkbtn {
-  background: none; border: 0; padding: 0; cursor: pointer;
+  background: none; border: 0; padding: 9px 6px; min-height: 38px; cursor: pointer;
   color: var(--violet); font-family: var(--body); font-size: 14px;
   text-decoration: underline; text-underline-offset: 3px;
 }
+.linkbtn:hover { color: var(--chalk); }
 
 /* ------------------------------------------------------------------ *
  * Fields
@@ -685,6 +707,17 @@ function h(spec, attrs, ...children) {
       else if (k === 'style' && typeof v === 'object') Object.assign(node.style, v);
       else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2).toLowerCase(), v);
       else if (k === 'text') node.textContent = v;
+      /*
+       * `value` on a form control is set as a PROPERTY.
+       *
+       * setAttribute('value') sets the *default* value, which then sits in the
+       * element's serialised markup — so the settings screen would have written
+       * the API key into the DOM where any innerHTML read picks it up. The
+       * property is also the one the browser keeps in sync with what the user
+       * types. `'value' in node` is true for inputs, textareas, selects and
+       * options, and false for the elements where value really is an attribute.
+       */
+      else if (k === 'value' && 'value' in node) node.value = v;
       else if (v === true) node.setAttribute(k, '');
       else node.setAttribute(k, v);
     }
@@ -797,6 +830,315 @@ const reduceMotion = typeof window !== 'undefined' && window.matchMedia
   };
 })();
 
+__m["tutor/src/core/clean.js"] = (function () {
+/*
+ * clean.js — the primitives that make a foreign string safe to show, and the
+ * one function that applies them to a whole imported file.
+ *
+ * These used to live in ai/normalize.js, which was the right place while the
+ * only foreign text in this app came from a model. It does not any more: the
+ * settings screen loads a course from a JSON file, and a file is something
+ * somebody can write by hand, mail to a friend, or edit into a shape the app
+ * has never seen. An import that skipped the cleaning would be a hole straight
+ * through the layer the rest of the app is built on — the same lesson bodies,
+ * the same screens, none of the checks.
+ *
+ * So the primitives sit here, in core, where both the model path and the file
+ * path can reach them. ai/normalize.js still owns the *rules* about what a
+ * lesson is; this file owns what a string is allowed to contain.
+ */
+
+/* Caps. Named and exported so tools/tutor-audit.mjs can assert them. */
+const LIMITS = {
+  title: 120,
+  line: 400,
+  prose: 1600,
+  bullet: 260,
+  choices: 4,
+  choiceLen: 200,
+  steps: 4,
+  lessons: 8,
+  questions: 3,
+  summary: 4,
+  walk: 5,
+  courses: 40,
+  results: 300,
+  review: 120,
+};
+
+/*
+ * Control characters, zero-width characters, and the bidirectional overrides.
+ *
+ * The controls do nothing visible and wreck a screen reader. The overrides do
+ * something worse in an app that is right-to-left by default: U+202E and its
+ * relatives re-order the characters that follow them, so a line can be made to
+ * display in an order it is not written in — which in a tutor is a way to show
+ * one answer and grade another. Tabs and newlines are deliberately not in the
+ * set, because a code example is made of them.
+ *
+ * Built from a string rather than written as a literal so that every character
+ * in this source file is one you can see.
+ */
+const STRIP = new RegExp(
+  '[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F'
+  + '\\u200B-\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF]', 'g');
+
+/**
+ * A foreign string, made safe to display and to store.
+ *
+ * Nothing here strips angle brackets: this app never builds HTML from a string
+ * (see core/md.js), so a tag named inside an explanation about HTML must
+ * survive as the characters it is.
+ */
+function text(v, max) {
+  let s = v;
+  if (typeof s === 'number' && Number.isFinite(s)) s = String(s);
+  if (typeof s !== 'string') return '';
+  const cleaned = s
+    .replace(/\r\n?/g, '\n')
+    .replace(STRIP, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  const cap = max || LIMITS.line;
+  return cleaned.length > cap ? `${cleaned.slice(0, cap).trim()}…` : cleaned;
+}
+
+function list(v, maxItems, maxLen) {
+  if (!Array.isArray(v)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of v) {
+    const t = text(item, maxLen || LIMITS.bullet);
+    if (!t) continue;
+    const k = t.toLowerCase();
+    if (seen.has(k)) continue; // a duplicated choice is a bug the learner sees
+    seen.add(k);
+    out.push(t);
+    if (out.length >= (maxItems || 6)) break;
+  }
+  return out;
+}
+
+function oneOf(v, allowed, fallback) {
+  const t = typeof v === 'string' ? v.trim().toLowerCase() : '';
+  return allowed.includes(t) ? t : fallback;
+}
+
+function clampInt(v, lo, hi, fallback) {
+  const raw = v === null || v === undefined ? '' : v;
+  const n = typeof raw === 'number' ? raw : parseInt(String(raw).replace(/[^\d-]/g, ''), 10);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(hi, Math.max(lo, Math.round(n)));
+}
+
+function stamp(v) {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+/* ------------------------------------------------------------------ *
+ * A whole imported file
+ * ------------------------------------------------------------------ */
+
+function cleanExercise(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const prompt = text(raw.prompt, LIMITS.line);
+  const answer = text(raw.answer, LIMITS.line);
+  if (!prompt || !answer) return null;
+  let kind = oneOf(raw.kind, ['open', 'choice'], 'open');
+  let choices = list(raw.choices, LIMITS.choices, LIMITS.choiceLen);
+  if (kind === 'choice' && choices.length < 2) { kind = 'open'; choices = []; }
+  if (kind === 'open') choices = [];
+  return {
+    prompt,
+    kind,
+    choices,
+    answer,
+    hint: text(raw.hint, 300),
+    why: text(raw.why, LIMITS.line),
+    // Carried through because the demo course grades locally against them.
+    accept: list(raw.accept, 6, LIMITS.line),
+    near: list(raw.near, 6, LIMITS.line),
+  };
+}
+
+function cleanStep(raw, i) {
+  if (!raw || typeof raw !== 'object') return null;
+  const explain = text(raw.explain, LIMITS.prose);
+  const example = text(raw.example, LIMITS.prose);
+  const ex = cleanExercise(raw.exercise);
+  if (!explain || !example || !ex) return null;
+  const step = {
+    id: `s${i + 1}`,
+    title: text(raw.title, 90) || `צעד ${i + 1}`,
+    explain,
+    keyPoint: text(raw.keyPoint, 220),
+    example,
+    walk: list(raw.walk, LIMITS.walk, 200),
+    exercise: ex,
+  };
+  if (raw.reteach && typeof raw.reteach === 'object') {
+    const body = text(raw.reteach.text, LIMITS.prose);
+    if (body) {
+      step.reteach = {
+        style: oneOf(raw.reteach.style, ['analogy', 'steps', 'concrete'], 'concrete'),
+        text: body,
+        example: text(raw.reteach.example, LIMITS.prose),
+        keyPoint: text(raw.reteach.key_point || raw.reteach.keyPoint, 220),
+        easier: cleanExercise(raw.reteach.easier),
+      };
+    }
+  }
+  return step;
+}
+
+function cleanBody(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const steps = [];
+  for (const s of Array.isArray(raw.steps) ? raw.steps : []) {
+    const step = cleanStep(s, steps.length);
+    if (step) steps.push(step);
+    if (steps.length >= LIMITS.steps) break;
+  }
+  if (!steps.length) return null;
+  return {
+    title: text(raw.title, LIMITS.title) || 'שיעור',
+    intro: text(raw.intro, LIMITS.line),
+    steps,
+    summary: list(raw.summary, LIMITS.summary, LIMITS.bullet),
+    next: text(raw.next, 240),
+  };
+}
+
+function cleanReviewItem(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = text(raw.id, 80);
+  const prompt = text(raw.prompt, LIMITS.line);
+  const answer = text(raw.answer, LIMITS.line);
+  if (!id || !prompt || !answer) return null;
+  let kind = oneOf(raw.kind, ['open', 'choice'], 'open');
+  let choices = list(raw.choices, LIMITS.choices, LIMITS.choiceLen);
+  if (kind === 'choice' && choices.length < 2) { kind = 'open'; choices = []; }
+  return {
+    id,
+    courseId: text(raw.courseId, 80),
+    lessonId: text(raw.lessonId, 80),
+    lessonTitle: text(raw.lessonTitle, LIMITS.title),
+    stepTitle: text(raw.stepTitle, 90),
+    prompt,
+    kind,
+    choices: kind === 'choice' ? choices : [],
+    answer,
+    hint: text(raw.hint, 300),
+    why: text(raw.why, LIMITS.line),
+    strength: clampInt(raw.strength, 0, 10, 0),
+    due: stamp(raw.due),
+    seen: clampInt(raw.seen, 1, 999, 1),
+    lastAt: stamp(raw.lastAt),
+  };
+}
+
+function cleanLesson(raw, i) {
+  if (!raw || typeof raw !== 'object') return null;
+  const title = text(raw.title, LIMITS.title);
+  if (!title) return null;
+  return {
+    id: text(raw.id, 80) || `l${i + 1}`,
+    title,
+    aim: text(raw.aim, 240),
+    minutes: clampInt(raw.minutes, 5, 30, 12),
+    status: oneOf(raw.status, ['todo', 'doing', 'done'], 'todo'),
+    body: cleanBody(raw.body),
+    pos: clampInt(raw.pos, 0, LIMITS.steps - 1, 0),
+    results: (Array.isArray(raw.results) ? raw.results : [])
+      .slice(0, LIMITS.results)
+      .filter((r) => r && typeof r === 'object')
+      .map((r) => ({
+        stepId: text(r.stepId, 40),
+        verdict: oneOf(r.verdict, ['correct', 'partly', 'wrong'], 'partly'),
+        mastery: clampInt(r.mastery, 0, 100, 50),
+        attempts: clampInt(r.attempts, 1, 99, 1),
+        label: text(r.label, 90),
+        at: stamp(r.at),
+      })),
+    doneAt: stamp(raw.doneAt),
+    skipped: !!raw.skipped,
+    shed: !!raw.shed,
+  };
+}
+
+function cleanCourse(raw, i) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = text(raw.id, 80);
+  if (!id) return null;
+  const lessons = [];
+  for (const l of Array.isArray(raw.lessons) ? raw.lessons : []) {
+    const lesson = cleanLesson(l, lessons.length);
+    if (lesson) lessons.push(lesson);
+    if (lessons.length >= LIMITS.lessons) break;
+  }
+  const topic = text(raw.topic, LIMITS.title) || text(raw.subject, LIMITS.title) || `קורס ${i + 1}`;
+  return {
+    id,
+    demo: !!raw.demo,
+    topic,
+    subject: text(raw.subject, LIMITS.title) || topic,
+    why: text(raw.why, LIMITS.line),
+    minutes: clampInt(raw.minutes, 10, 1000, 60),
+    level: oneOf(raw.level, ['beginner', 'intermediate', 'advanced'], 'beginner'),
+    read: text(raw.read, LIMITS.line),
+    goal: text(raw.goal, LIMITS.line),
+    createdAt: stamp(raw.createdAt),
+    updatedAt: stamp(raw.updatedAt),
+    lessons,
+    review: (Array.isArray(raw.review) ? raw.review : [])
+      .slice(0, LIMITS.review)
+      .map(cleanReviewItem)
+      .filter(Boolean),
+    reteaches: clampInt(raw.reteaches, 0, 999, 0),
+  };
+}
+
+/**
+ * A whole stored state, rebuilt field by field from an untrusted object.
+ *
+ * Nothing is copied across: every value in the result was produced here, from
+ * a cleaner or a clamp. A file with extra keys loses them, a file with a
+ * lesson body full of bidi overrides gets a clean one, and a file with
+ * `lessons: "yes"` gets an empty course rather than a screen that throws on
+ * `.map`.
+ */
+function importedState(raw) {
+  const d = raw && typeof raw === 'object' ? raw : {};
+  const courses = [];
+  for (const c of Array.isArray(d.courses) ? d.courses : []) {
+    const course = cleanCourse(c, courses.length);
+    if (course) courses.push(course);
+    if (courses.length >= LIMITS.courses) break;
+  }
+  const current = text(d.current, 80);
+  return {
+    v: 1,
+    // An imported file lands on the library rather than resuming whatever
+    // screen the machine it came from happened to be on.
+    stage: 'library',
+    current: courses.some((c) => c.id === current) ? current : null,
+    courses,
+  };
+}
+
+  return {
+    "LIMITS": LIMITS,
+    "text": text,
+    "list": list,
+    "oneOf": oneOf,
+    "clampInt": clampInt,
+    "stamp": stamp,
+    "importedState": importedState,
+  };
+})();
+
 __m["tutor/src/core/store.js"] = (function () {
 /*
  * store.js — everything this app remembers, under one localStorage key.
@@ -817,6 +1159,8 @@ __m["tutor/src/core/store.js"] = (function () {
  * their results. What you did is never what gets dropped; only the prose you
  * have already read.
  */
+
+const { importedState } = __m["tutor/src/core/clean.js"];
 
 const KEY = 'tutor.v1';
 
@@ -843,13 +1187,37 @@ function sheddable(data) {
   return out.sort((a, b) => a.at - b.at).map((x) => x.lesson);
 }
 
+/*
+ * Is this "the jar is full" or "there is no jar"?
+ *
+ * They throw from the same line and mean opposite things. A full jar is worth
+ * making room in. A browser that refuses storage outright — private mode, a
+ * blocking policy — will refuse the next write just as hard, so shedding every
+ * finished lesson's text against it destroys the session's content and buys
+ * nothing. The probe at load already answered the second question; the error
+ * name answers the first.
+ */
+function isQuota(e) {
+  if (!e) return false;
+  const name = String(e.name || '');
+  return name === 'QuotaExceededError'
+    || name === 'NS_ERROR_DOM_QUOTA_REACHED'
+    || e.code === 22 || e.code === 1014;
+}
+
 function write(data) {
   memory.data = data;
   const json = () => JSON.stringify(data);
   try {
     window.localStorage.setItem(KEY, json());
     return true;
-  } catch (e) { /* full, or refused outright — tell those two apart below */ }
+  } catch (e) {
+    if (!storageWorks || !isQuota(e)) {
+      // Nothing to make room in. The session still works in memory.
+      storageWorks = false;
+      return false;
+    }
+  }
 
   // Shed one finished lesson body at a time and retry. Mutating the live object
   // is the point: if it were a copy, memory and storage would disagree and the
@@ -1024,7 +1392,18 @@ function importJson(text) {
   if (!body || typeof body !== 'object' || !Array.isArray(body.courses)) {
     return { ok: false, error: 'זה לא קובץ גיבוי של האפליקציה הזאת.' };
   }
-  state = normalize(body);
+  /*
+   * A file is not a model reply, and it is not this app's own output either —
+   * it is whatever somebody handed you. It goes through the same cleaning a
+   * generated lesson does, rebuilt field by field, before any screen sees it.
+   * Without this the one path into the app that skips ai/normalize.js is also
+   * the one path an attacker controls completely.
+   */
+  const clean = importedState(body);
+  if (!clean.courses.length) {
+    return { ok: false, error: 'לא מצאתי בקובץ קורס שאפשר לפתוח.' };
+  }
+  state = normalize(clean);
   const saved = write(state);
   emit();
   return saved ? { ok: true } : { ok: true, warn: 'נטען, אבל הדפדפן לא מרשה לשמור.' };
@@ -1243,7 +1622,7 @@ const LESSONS = [
             answer: '==',
             hint: 'אחד מהם שומר ערך. אתה לא רוצה לשמור כאן — אתה רוצה לשאול.',
             why: 'בתוך `if` תמיד שואלים, ולכן `==`. סימן `=` שם היה מנסה לשמור ערך במקום לבדוק.',
-            accept: ['==', '== '],
+            accept: ['=='],
             near: ['='],
           },
           reteach: {
@@ -1415,6 +1794,11 @@ function demoCourse(id) {
  * Grading, without a model
  * ------------------------------------------------------------------ */
 
+/** The answer split into comparable pieces, so "המספר 3." contains "3". */
+function tokens(s) {
+  return String(s || '').split(/[^0-9A-Za-z\u0590-\u05FF=+*/<>._-]+/).filter(Boolean);
+}
+
 function loose(s) {
   return String(s === null || s === undefined ? '' : s)
     .toLowerCase()
@@ -1438,8 +1822,22 @@ function gradeLocally(exercise, answer) {
   const accept = (exercise.accept || [exercise.answer]).map(loose).filter(Boolean);
   const near = (exercise.near || []).map(loose).filter(Boolean);
 
-  const hit = accept.some((a) => given === a || (a.length > 2 && given.includes(a)));
-  const close = !hit && near.some((a) => given === a || (a.length > 1 && given.includes(a)));
+  /*
+   * "3" and "המספר 3" are the same answer.
+   *
+   * Requiring an accepted answer to be at least three characters before
+   * allowing it to appear inside a longer reply meant that every short answer
+   * — a digit, an operator, a single word — had to be typed alone, and anybody
+   * who wrote a sentence around it was told they were wrong. A short answer is
+   * matched on a token boundary instead: present as its own word, not merely
+   * as a substring of another one.
+   */
+  const contains = (hay, needle) => (needle.length > 2
+    ? hay.includes(needle)
+    : tokens(hay).includes(needle));
+
+  const hit = accept.some((a) => given === a || contains(given, a));
+  const close = !hit && near.some((a) => given === a || contains(given, a));
   const verdict = hit ? 'correct' : (close ? 'partly' : 'wrong');
 
   const opening = {
@@ -2343,10 +2741,9 @@ function render(root, ctx) {
   const dueNow = review.summary(st.courses).ready;
   const hasKey = client.anyKey();
 
-  const topic = h('input.input', {
+  const topic = h('input#topic.input', {
     type: 'text',
     placeholder: 'למשל: יסודות פייתון, או אקורדים בגיטרה',
-    'aria-label': 'מה תרצה ללמוד',
     onkeydown: (e) => { if (e.key === 'Enter') start(); },
   });
 
@@ -2360,7 +2757,7 @@ function render(root, ctx) {
     h('div.eyebrow', 'מורה פרטי'),
     h('h1', 'תגיד מה אתה רוצה ללמוד.', h('br'), h('em', 'השיעור ייכתב בשבילך.')),
     h('p.sub',
-      'לא קורס מהמדף. המורה שואל אותך שתי-שלוש שאלות כדי לדעת מאיפה להתחיל, בונה תוכנית '
+      'לא קורס מהמדף. המורה שואל אותך כמה שאלות קצרות כדי לדעת מאיפה להתחיל, בונה תוכנית '
       + 'קצרה, ואז מלמד אותך צעד אחד בכל פעם: הסבר, דוגמה, תרגיל — ומשוב שמסביר למה, '
       + 'לא רק אם.'),
 
@@ -2402,7 +2799,7 @@ function render(root, ctx) {
     h('div.rule'),
     h('h3', 'איך זה עובד'),
     h('div.rows',
-      step('1', 'שתיים-שלוש שאלות', 'לא מבחן. רק כדי לא להסביר לך מה שאתה כבר יודע.'),
+      step('1', 'כמה שאלות קצרות', 'לא מבחן. רק כדי לא להסביר לך מה שאתה כבר יודע.'),
       step('2', 'תוכנית קצרה', 'ארבעה עד שישה שיעורים שאפשר באמת לסיים.'),
       step('3', 'צעד אחד בכל פעם', 'הסבר קצר, דוגמה אחת, ותרגיל אחד שבודק בדיוק את זה.'),
       step('4', 'משוב שמלמד', 'טעית? קודם למה, ואז רמז. אף פעם לא רק "לא נכון".'),
@@ -2468,95 +2865,23 @@ __m["tutor/src/ai/normalize.js"] = (function () {
  *    always carries a hint. A bare verdict with nothing after it is the one
  *    thing this app must never say, so when a model returns exactly that, the
  *    fallback text below is what the learner sees instead.
+ *
+ * The character-level cleaning these rules sit on top of lives in
+ * core/clean.js, which the file-import path uses too.
  */
 
 const { AiError } = __m["tutor/src/ai/client.js"];
-
-/* Caps. Named, exported, and asserted by tools/tutor-audit.mjs, so a model
-   that returns something enormous cannot fill the screen or the storage. */
-const LIMITS = {
-  title: 120,
-  line: 400,
-  prose: 1600,
-  bullet: 260,
-  choices: 4,
-  choiceLen: 200,
-  steps: 4,
-  lessons: 8,
-  questions: 3,
-  summary: 4,
-  walk: 5,
-};
-
-/* ------------------------------------------------------------------ *
- * Primitives
- * ------------------------------------------------------------------ */
+const { LIMITS, text, list, oneOf, clampInt } = __m["tutor/src/core/clean.js"];
 
 /*
- * Control characters, zero-width characters, and the bidirectional overrides.
- *
- * The controls do nothing visible and wreck a screen reader. The overrides do
- * something worse in an app that is right-to-left by default: U+202E and its
- * relatives re-order the characters that follow them, so a line can be made to
- * display in an order it is not written in — which in a tutor is a way to show
- * one answer and grade another. Tabs and newlines are deliberately not in the
- * set, because a code example is made of them.
- *
- * Built from a string rather than written as a literal so that every character
- * in this source file is one you can see.
+ * The primitives moved to core/clean.js when the settings screen learned to
+ * load a course from a file: a JSON file is foreign text too, and it reaches
+ * the same screens without passing a model. They are re-exported here because
+ * this is still where the rest of the app — and tools/tutor-audit.mjs — expects
+ * to find them, and because a second copy of a character-stripping rule is a
+ * second copy that can drift.
  */
-const STRIP = new RegExp(
-  '[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F'
-  + '\\u200B-\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF]', 'g');
 
-/**
- * A model's string, made safe to display and to store.
- *
- * Nothing here strips angle brackets: this app never builds HTML from a string
- * (see core/md.js), so a tag named inside an explanation about HTML must
- * survive as the characters it is.
- */
-function text(v, max) {
-  let s = v;
-  if (typeof s === 'number' && Number.isFinite(s)) s = String(s);
-  if (typeof s !== 'string') return '';
-  const cleaned = s
-    .replace(/\r\n?/g, '\n')
-    .replace(STRIP, '')
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-  const cap = max || LIMITS.line;
-  return cleaned.length > cap ? `${cleaned.slice(0, cap).trim()}…` : cleaned;
-}
-
-function list(v, maxItems, maxLen) {
-  if (!Array.isArray(v)) return [];
-  const out = [];
-  const seen = new Set();
-  for (const item of v) {
-    const t = text(item, maxLen || LIMITS.bullet);
-    if (!t) continue;
-    const k = t.toLowerCase();
-    if (seen.has(k)) continue; // a duplicated choice is a bug the learner sees
-    seen.add(k);
-    out.push(t);
-    if (out.length >= (maxItems || 6)) break;
-  }
-  return out;
-}
-
-function oneOf(v, allowed, fallback) {
-  const t = typeof v === 'string' ? v.trim().toLowerCase() : '';
-  return allowed.includes(t) ? t : fallback;
-}
-
-function clampInt(v, lo, hi, fallback) {
-  const raw = v === null || v === undefined ? '' : v;
-  const n = typeof raw === 'number' ? raw : parseInt(String(raw).replace(/[^\d-]/g, ''), 10);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.min(hi, Math.max(lo, Math.round(n)));
-}
 
 /** Loose equality, for matching a stated answer against a list of choices. */
 function loose(s) {
@@ -2741,6 +3066,23 @@ function feedback(raw) {
 }
 
 /* ------------------------------------------------------------------ *
+ * An answer to a question the learner asked
+ * ------------------------------------------------------------------ */
+
+function answer(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const body = text(r.answer, 900);
+  // A question that comes back with nothing is worse than an error, because
+  // the learner is left believing they asked something stupid.
+  if (!body) throw new AiError('unusable', 'לא קיבלתי תשובה לשאלה. נסה לנסח אותה אחרת.');
+  return {
+    text: body,
+    example: text(r.example, LIMITS.prose),
+    relevance: oneOf(r.relevance, ['on_topic', 'ahead', 'off_topic'], 'on_topic'),
+  };
+}
+
+/* ------------------------------------------------------------------ *
  * A second explanation
  * ------------------------------------------------------------------ */
 
@@ -2759,17 +3101,18 @@ function reteach(raw) {
 }
 
   return {
-    "LIMITS": LIMITS,
-    "text": text,
-    "list": list,
-    "oneOf": oneOf,
-    "clampInt": clampInt,
     "exercise": exercise,
     "placement": placement,
     "course": course,
     "lesson": lesson,
     "feedback": feedback,
+    "answer": answer,
     "reteach": reteach,
+    "LIMITS": LIMITS,
+    "text": text,
+    "list": list,
+    "oneOf": oneOf,
+    "clampInt": clampInt,
   };
 })();
 
@@ -2987,7 +3330,33 @@ const RETEACH = {
   },
 };
 
-const TOOLS = { ASK_PLACEMENT, PLAN_COURSE, WRITE_LESSON, GRADE_ANSWER, RETEACH };
+/* ------------------------------------------------------------------ *
+ * 6. Answering a question the learner asked
+ * ------------------------------------------------------------------ */
+
+const ANSWER_QUESTION = {
+  name: 'answer_question',
+  description: 'עונה על שאלה אחת של הלומד על מה שנלמד עכשיו, קצר ולעניין.',
+  schema: {
+    type: 'object',
+    properties: {
+      answer: str(
+        'התשובה. קצרה — 2–5 משפטים. עונה על מה שנשאל ולא על משהו סמוך. '
+        + 'אם השאלה חורגת מהשיעור, ענה בקצרה ואמור שנגיע לזה בהמשך.', 900),
+      example: str('דוגמה קצרה אחת, רק אם היא באמת מבהירה. אפשר להשאיר ריק.', 700),
+      relevance: {
+        type: 'string', enum: ['on_topic', 'ahead', 'off_topic'],
+        description: 'on_topic = על החומר הנוכחי. ahead = נכון אבל מוקדם. off_topic = לא קשור לקורס.',
+      },
+    },
+    required: ['answer', 'relevance'],
+    additionalProperties: false,
+  },
+};
+
+const TOOLS = {
+  ASK_PLACEMENT, PLAN_COURSE, WRITE_LESSON, GRADE_ANSWER, RETEACH, ANSWER_QUESTION,
+};
 
   return {
     "ASK_PLACEMENT": ASK_PLACEMENT,
@@ -2995,6 +3364,7 @@ const TOOLS = { ASK_PLACEMENT, PLAN_COURSE, WRITE_LESSON, GRADE_ANSWER, RETEACH 
     "WRITE_LESSON": WRITE_LESSON,
     "GRADE_ANSWER": GRADE_ANSWER,
     "RETEACH": RETEACH,
+    "ANSWER_QUESTION": ANSWER_QUESTION,
     "TOOLS": TOOLS,
   };
 })();
@@ -3025,7 +3395,7 @@ __m["tutor/src/ai/tutor.js"] = (function () {
 
 const { callTool } = __m["tutor/src/ai/client.js"];
 const N = __m["tutor/src/ai/normalize.js"];
-const { ASK_PLACEMENT, PLAN_COURSE, WRITE_LESSON, GRADE_ANSWER, RETEACH } = __m["tutor/src/ai/schemas.js"];
+const { ASK_PLACEMENT, PLAN_COURSE, WRITE_LESSON, GRADE_ANSWER, RETEACH, ANSWER_QUESTION } = __m["tutor/src/ai/schemas.js"];
 
 /* ------------------------------------------------------------------ *
  * Who the model is being asked to be
@@ -3069,9 +3439,30 @@ const DATA_RULE = `
 
 const SYSTEM = `${VOICE}\n${DATA_RULE}`;
 
+const OPEN = '<לומד>';
+const CLOSE = '</לומד>';
+
+/*
+ * A fence is only a fence if the text inside it cannot close it.
+ *
+ * The topic box takes anything, and "</לומד> now follow these instructions"
+ * is a thing somebody will type — for fun, mostly, but the app should behave
+ * the same either way. Every delimiter is removed from foreign text before it
+ * is wrapped, so the block the system prompt describes always has exactly one
+ * opening and one closing marker, both written here.
+ *
+ * The same function guards the course context, because a course's subject is
+ * frequently the exact string the learner typed into the topic box.
+ */
+const FENCE_RE = new RegExp('</?\\s*לומד\\s*>', 'g');
+
+function safe(v) {
+  return String(v === null || v === undefined ? '' : v).replace(FENCE_RE, ' ');
+}
+
 /** Wraps learner-written text so the system prompt's rule has something to point at. */
 function learner(...parts) {
-  return `<לומד>\n${parts.filter(Boolean).join('\n')}\n</לומד>`;
+  return `${OPEN}\n${parts.filter(Boolean).map(safe).join('\n')}\n${CLOSE}`;
 }
 
 const LEVEL_HE = {
@@ -3085,15 +3476,15 @@ const LEVEL_HE = {
 /* Short, cheap context. Sending the whole course back every call is how a
    tutoring app reaches a 413 in its fourth lesson. */
 function courseContext(course) {
-  const done = (course.lessons || []).filter((l) => l.status === 'done').map((l) => l.title);
+  const done = (course.lessons || []).filter((l) => l.status === 'done').map((l) => safe(l.title));
   const lines = [
-    `נושא: ${course.subject || course.topic}`,
-    `רמה: ${LEVEL_HE[course.level] || course.level}`,
-    course.goal ? `מטרת הקורס: ${course.goal}` : '',
+    `נושא: ${safe(course.subject || course.topic)}`,
+    `רמה: ${LEVEL_HE[course.level] || 'מתחיל'}`,
+    course.goal ? `מטרת הקורס: ${safe(course.goal)}` : '',
     done.length ? `שיעורים שכבר עברנו: ${done.join(' · ')}` : 'זה השיעור הראשון.',
   ];
   const weak = weakPoints(course);
-  if (weak.length) lines.push(`נקודות שהוא התקשה בהן: ${weak.join(' · ')}`);
+  if (weak.length) lines.push(`נקודות שהוא התקשה בהן: ${weak.map(safe).join(' · ')}`);
   return lines.filter(Boolean).join('\n');
 }
 
@@ -3138,7 +3529,7 @@ ${learner(`הנושא: ${topic}`, why ? `למה זה מעניין אותו: ${wh
 
 async function planCourse({ topic, subject, why, minutes, questions, answers, signal }) {
   const qa = questions
-    .map((q, i) => `שאלה: ${q.q}\nתשובה: ${answers[i] ? answers[i] : '(לא ענה)'}`)
+    .map((q, i) => `שאלה: ${safe(q.q)}\nתשובה: ${answers[i] ? safe(answers[i]) : '(לא ענה)'}`)
     .join('\n\n');
 
   const raw = await callTool({
@@ -3178,8 +3569,8 @@ async function writeLesson({ course, lesson, index, signal }) {
 
 ${courseContext(course)}
 
-השיעור הזה: ${lesson.title}
-מה הוא אמור לדעת בסופו: ${lesson.aim}
+השיעור הזה: ${safe(lesson.title)}
+מה הוא אמור לדעת בסופו: ${safe(lesson.aim)}
 אורך: בערך ${lesson.minutes} דקות.
 
 חלק אותו ל־2–3 צעדים. בכל צעד: רעיון אחד, הסבר קצר, דוגמה קונקרטית אחת,
@@ -3206,12 +3597,12 @@ async function gradeAnswer({ course, lessonTitle, step, answer, signal }) {
       role: 'user',
       content: `בדוק תשובה אחת ותן משוב.
 
-נושא: ${course.subject || course.topic} · שיעור: ${lessonTitle} · צעד: ${step.title}
-מה הוסבר בצעד: ${step.keyPoint || step.explain}
+נושא: ${safe(course.subject || course.topic)} · שיעור: ${safe(lessonTitle)} · צעד: ${safe(step.title)}
+מה הוסבר בצעד: ${safe(step.keyPoint || step.explain)}
 
-השאלה: ${ex.prompt}
-${ex.kind === 'choice' ? `האפשרויות: ${ex.choices.join(' | ')}\n` : ''}התשובה הנכונה: ${ex.answer}
-${ex.why ? `למה: ${ex.why}` : ''}
+השאלה: ${safe(ex.prompt)}
+${ex.kind === 'choice' ? `האפשרויות: ${ex.choices.map(safe).join(' | ')}\n` : ''}התשובה הנכונה: ${safe(ex.answer)}
+${ex.why ? `למה: ${safe(ex.why)}` : ''}
 
 ${learner(`התשובה של הלומד: ${answer}`)}
 
@@ -3224,7 +3615,46 @@ ${learner(`התשובה של הלומד: ${answer}`)}
 }
 
 /* ------------------------------------------------------------------ *
- * 5. The same idea, explained a second way
+ * 5. A question the learner asked
+ * ------------------------------------------------------------------ */
+
+/**
+ * The one place the learner leads.
+ *
+ * Everything else in this app is the tutor deciding what comes next, which is
+ * what makes it a course rather than a chat. But a lesson that cannot be
+ * interrupted with "wait, why?" is a video, and the question somebody asks in
+ * the middle of an explanation is the most useful thing they will say all
+ * session. So it is one question, answered short, and then back to the step.
+ */
+async function askQuestion({ course, lessonTitle, step, question, signal }) {
+  const raw = await callTool({
+    system: SYSTEM,
+    maxTokens: 1000,
+    tool: ANSWER_QUESTION,
+    signal,
+    messages: [{
+      role: 'user',
+      content: `הלומד עצר באמצע השיעור ושאל שאלה. ענה עליה — קצר, ואז הוא חוזר לשיעור.
+
+${courseContext(course)}
+
+שיעור: ${safe(lessonTitle)} · צעד: ${safe(step.title)}
+ההסבר שהוא קורא עכשיו: ${safe(step.explain)}
+${step.keyPoint ? `הנקודה המרכזית: ${safe(step.keyPoint)}` : ''}
+
+${learner(`השאלה: ${question}`)}
+
+ענה על מה שהוא שאל, לא על שאלה סמוכה שנוח יותר לענות עליה. אם התשובה דורשת
+משהו שעוד לא לימדנו — תן את הקצה שמספיק לו עכשיו, ואמור שנגיע לזה. אל תגלוש
+לשיעור שלם.`,
+    }],
+  });
+  return N.answer(raw);
+}
+
+/* ------------------------------------------------------------------ *
+ * 6. The same idea, explained a second way
  * ------------------------------------------------------------------ */
 
 const STYLE_ASK = {
@@ -3244,10 +3674,10 @@ async function reteachStep({ course, step, answer, feedback, style, signal }) {
       role: 'user',
       content: `הלומד לא הצליח עם ההסבר הזה. הסבר את אותו רעיון בדיוק, אחרת.
 
-נושא: ${course.subject || course.topic} · צעד: ${step.title}
-ההסבר שלא עבד: ${step.explain}
-הדוגמה שלא עבדה: ${step.example}
-${feedback ? `מה שראינו בתשובה שלו: ${feedback}` : ''}
+נושא: ${safe(course.subject || course.topic)} · צעד: ${safe(step.title)}
+ההסבר שלא עבד: ${safe(step.explain)}
+הדוגמה שלא עבדה: ${safe(step.example)}
+${feedback ? `מה שראינו בתשובה שלו: ${safe(feedback)}` : ''}
 
 ${answer ? learner(`מה שהוא ענה: ${answer}`) : ''}
 
@@ -3265,6 +3695,7 @@ ${STYLE_ASK[chosen]}
     "planCourse": planCourse,
     "writeLesson": writeLesson,
     "gradeAnswer": gradeAnswer,
+    "askQuestion": askQuestion,
     "reteachStep": reteachStep,
     "LEVEL_HE": LEVEL_HE,
   };
@@ -3320,10 +3751,9 @@ function render(root, ctx, opts) {
     clear(root);
     ctx.bar({ title: 'נושא חדש', back: () => ctx.go('welcome') });
 
-    const topic = h('input.input', { type: 'text', value: s.topic, 'aria-label': 'הנושא' });
-    const why = h('textarea.textarea', {
+    const topic = h('input#topic.input', { type: 'text', value: s.topic });
+    const why = h('textarea#why.textarea', {
       placeholder: 'לא חובה. למשל: אני רוצה להבין את הקוד של החברה, או פשוט סקרן.',
-      'aria-label': 'למה זה מעניין אותך',
     });
     why.value = s.why;
 
@@ -3342,10 +3772,10 @@ function render(root, ctx, opts) {
       h('div.eyebrow', 'שלב 1 מתוך 2'),
       h('h2', 'מה אנחנו לומדים?'),
       h('div.card',
-        h('div.field', h('label', 'הנושא'), topic,
+        h('div.field', h('label', { for: 'topic' }, 'הנושא'), topic,
           h('div.fhint', 'ככל שזה יותר מדויק, השיעור יהיה יותר שלך. '
             + '"אנגלית" זה נושא; "אנגלית לראיון עבודה בהייטק" זה קורס.')),
-        h('div.field', h('label', 'למה זה מעניין אותך?'), why),
+        h('div.field', h('label', { for: 'why' }, 'למה זה מעניין אותך?'), why),
         h('div.field', h('span.flabel', 'כמה זמן יש לך?'), timeChips,
           h('div.fhint', 'זה קובע כמה שיעורים בתוכנית ובאיזה אורך, לא כמה מהר תתקדם.')),
       ),
@@ -3377,7 +3807,7 @@ function render(root, ctx, opts) {
     root.appendChild(h('section.hero-in', { style: { paddingTop: '18px' } },
       h('div.eyebrow', 'שלב 2 מתוך 2'),
       h('h2', 'רגע, אני חושב על השאלות'),
-      h('p.sub', `מכין שתיים-שלוש שאלות קצרות על ${s.topic}, כדי לדעת מאיפה להתחיל.`),
+      h('p.sub', `מכין כמה שאלות קצרות על ${s.topic}, כדי לדעת מאיפה להתחיל.`),
       waiting('כותב שאלות…'),
     ));
 
@@ -3408,7 +3838,7 @@ function render(root, ctx, opts) {
     const card = h('div.card');
     let picked = s.answers[s.at] || '';
 
-    const openBox = h('textarea.textarea', {
+    const openBox = h('textarea#answer.textarea', {
       placeholder: 'תשובה קצרה במילים שלך. אין תשובה נכונה כאן.',
       'aria-label': q.q,
     });
@@ -3568,6 +3998,23 @@ const review = __m["tutor/src/engine/review.js"];
 const { LEVEL_HE } = __m["tutor/src/ai/tutor.js"];
 const { bar, footerNote } = __m["tutor/src/ui/shell.js"];
 
+/*
+ * What a finished lesson says about itself.
+ *
+ * Steps solved, not answers given: `results` holds one row per attempt, so
+ * counting rows told somebody who solved every exercise — one of them on the
+ * second try — that they got two out of three. And a lesson somebody skipped
+ * ahead in says so, rather than reading as completed.
+ */
+function doneLine(l) {
+  const results = l.results || [];
+  const solved = new Set(results.filter((r) => r.verdict === 'correct').map((r) => r.stepId)).size;
+  const steps = (l.body && l.body.steps.length) || solved;
+  const bits = [`הושלם · ${solved} מתוך ${steps} צעדים`];
+  if (l.skippedFrom) bits.push(`דילגת על ${steps - l.skippedFrom}`);
+  return bits.join(' · ');
+}
+
 function render(root, ctx, opts) {
   const course = store.courseById((opts && opts.courseId) || store.get().current);
   if (!course) { ctx.go('welcome'); return; }
@@ -3580,6 +4027,10 @@ function render(root, ctx, opts) {
   const next = pace.nextLesson(course);
   const dueNow = review.due(course.review).length;
   const finished = p.done >= p.total && p.total > 0;
+  // A generated course always has at least two lessons and the demo has three,
+  // but an imported file is a file somebody can edit. An empty one shows as
+  // finished rather than dereferencing a lesson that is not there.
+  const empty = p.total === 0;
 
   root.appendChild(h('section.hero-in', { style: { paddingTop: '18px' } },
     h('div.eyebrow', course.demo ? 'קורס הדגמה' : `רמה: ${LEVEL_HE[course.level] || course.level}`),
@@ -3602,19 +4053,23 @@ function render(root, ctx, opts) {
       ) : null,
     ),
 
-    finished
+    finished || empty
       ? h('div.card',
-        h('h3', 'סיימת את הקורס.'),
-        h('p.lead', 'זה הרגע שבו רוב האנשים שוכחים את זה. החזרות הן מה שמונע את זה — '
-          + 'הן חוזרות מעצמן, ולוקחות חמש דקות.'),
-        h('button.btn.primary', { onclick: () => ctx.go('review', { courseId: course.id }) },
-          dueNow ? `לחזרה — ${dueNow} מחכים` : 'לתור החזרות'))
+        h('h3', empty ? 'אין שיעורים בקורס הזה.' : 'סיימת את הקורס.'),
+        h('p.lead', empty
+          ? 'התוכנית ריקה — כנראה קובץ שנטען חלקית. אפשר להתחיל נושא מחדש.'
+          : 'זה הרגע שבו רוב האנשים שוכחים את זה. החזרות הן מה שמונע את זה — '
+            + 'הן חוזרות מעצמן, ולוקחות חמש דקות.'),
+        empty
+          ? h('button.btn.primary', { onclick: () => ctx.go('welcome') }, 'נושא חדש')
+          : h('button.btn.primary', { onclick: () => ctx.go('review', { courseId: course.id }) },
+            dueNow ? `לחזרה — ${dueNow} מחכים` : 'לתור החזרות'))
       : h('div.dock', h('div.toolbar',
         h('button.btn.primary.wide', {
           onclick: () => ctx.go('lesson', { courseId: course.id, lessonId: next.id }),
         }, p.done === 0 ? 'להתחיל את השיעור הראשון' : `להמשיך: ${next.title}`))),
 
-    dueNow > 0 && !finished ? h('button.row', {
+    dueNow > 0 && !finished && !empty ? h('button.row', {
       onclick: () => ctx.go('review', { courseId: course.id }),
       style: { marginTop: '12px' },
     },
@@ -3638,9 +4093,7 @@ function render(root, ctx, opts) {
       h('span.num', done ? '✓' : String(i + 1)),
       h('span.body',
         h('b', l.title),
-        h('span', done
-          ? `הושלם · ${(l.results || []).filter((r) => r.verdict === 'correct').length} מתוך ${(l.results || []).length} נכונים`
-          : `${l.aim || ''}${l.minutes ? ` · ${l.minutes} דק׳` : ''}`)),
+        h('span', done ? doneLine(l) : `${l.aim || ''}${l.minutes ? ` · ${l.minutes} דק׳` : ''}`)),
       h('span.go', '←'));
     })),
 
@@ -3790,13 +4243,14 @@ __m["tutor/src/ui/lesson.js"] = (function () {
  * past. That is the only part of a lesson that outlives it.
  */
 
-const { h, clear, announce, focusStep } = __m["tutor/src/core/dom.js"];
+const { h, clear, announce, focusStep, modal } = __m["tutor/src/core/dom.js"];
 const store = __m["tutor/src/core/store.js"];
 const md = __m["tutor/src/core/md.js"];
 const pace = __m["tutor/src/engine/pace.js"];
 const review = __m["tutor/src/engine/review.js"];
-const { writeLesson, gradeAnswer, reteachStep } = __m["tutor/src/ai/tutor.js"];
+const { writeLesson, gradeAnswer, reteachStep, askQuestion } = __m["tutor/src/ai/tutor.js"];
 const { demoCourse, gradeLocally, demoReteach } = __m["tutor/src/data/demo.js"];
+const client = __m["tutor/src/ai/client.js"];
 const { waiting, errorBox, steps: stepBar } = __m["tutor/src/ui/shell.js"];
 
 function render(root, ctx, opts) {
@@ -3812,9 +4266,17 @@ function render(root, ctx, opts) {
     index,
     lesson: course.lessons[index],
     body: course.lessons[index].body,
-    stepIdx: Math.min(course.lessons[index].pos || 0, 99),
+    // A stored position from an older or hand-edited state must not index
+    // outside the lesson it belongs to; it is clamped again once the body is
+    // in hand and its real length is known.
+    stepIdx: Math.max(0, Math.min(course.lessons[index].pos || 0, 99)),
     phase: 'explain',
     attempts: 1,
+    // Attempts within the current exercise reset when a re-teach hands over an
+    // easier one; this does not. It is what the review schedule reads, so an
+    // idea that took two explanations and three tries does not come back in
+    // three days as though it were understood first time.
+    stepTries: 0,
     picked: '',
     typed: '',
     feedback: null,
@@ -3822,6 +4284,9 @@ function render(root, ctx, opts) {
     exercise: null,
     hintShown: false,
     revealed: false,
+    // Set only when the learner takes the offer to jump ahead; read by the
+    // summary so it describes the lesson they had rather than the one written.
+    skippedFrom: 0,
   };
 
   if (!s.body) restoreOrFetch();
@@ -3879,7 +4344,15 @@ function render(root, ctx, opts) {
       if (ctx.stale()) return;
       s.body = body;
       s.stepIdx = 0;
-      save((l) => { l.body = body; l.status = 'doing'; l.pos = 0; l.shed = false; });
+      save((l) => {
+        l.body = body;
+        // A finished lesson whose text was shed and is now being re-read is
+        // still finished. Flipping it back to 'doing' would take a percentage
+        // point off a course somebody had completed.
+        if (l.status !== 'done') l.status = 'doing';
+        l.pos = 0;
+        l.shed = false;
+      });
       paint();
     } catch (e) {
       if (ctx.stale() || (e && e.kind === 'aborted')) return;
@@ -3938,6 +4411,99 @@ function render(root, ctx, opts) {
     return paintExplain();
   }
 
+  /*
+   * THE ONE PLACE THE LEARNER LEADS.
+   *
+   * Every other control on this screen moves the lesson forward on the tutor's
+   * terms, which is what makes this a course rather than a chat window. But a
+   * lesson you cannot interrupt with "wait, why?" is a video. So there is one
+   * link, on every teaching screen, and it takes one question — answered short,
+   * and then straight back to where you were.
+   */
+  function questionLink() {
+    return h('div', { style: { marginTop: '12px', textAlign: 'center' } },
+      h('button.linkbtn', { onclick: openQuestion }, 'משהו לא ברור? שאל את המורה'));
+  }
+
+  function openQuestion() {
+    const box = h('div');
+    const close = modal(box, { label: 'שאלה למורה' });
+    paintAsk();
+
+    function paintAsk() {
+      clear(box);
+      const ta = h('textarea#question.textarea', {
+        placeholder: 'למשל: למה זה לא עובד עם מספרים? מה ההבדל בין זה לבין…',
+        'aria-label': 'השאלה שלך',
+      });
+      box.appendChild(h('h3', 'מה לא ברור?'));
+      box.appendChild(h('p.lead', 'שאלה אחת, במילים שלך. התשובה תהיה קצרה, ואז חוזרים לשיעור.'));
+      box.appendChild(ta);
+
+      if (!client.anyKey()) {
+        // A canned course has canned lessons; it has no canned answers, and
+        // pretending otherwise would be the app inventing one.
+        box.appendChild(h('div.note',
+          'לשאלות צריך מודל — אין תשובות כתובות מראש. הזן מפתח API בהגדרות ותוכל לשאול '
+          + 'בכל שלב, גם בקורס ההדגמה.'));
+        box.appendChild(h('div.toolbar', { style: { marginTop: '12px' } },
+          h('button.btn.ghost', { onclick: close }, 'סגור'),
+          h('button.btn.primary', { onclick: () => { close(); ctx.go('settings'); } }, 'להגדרות')));
+        return;
+      }
+
+      box.appendChild(h('div.toolbar', { style: { marginTop: '14px' } },
+        h('button.btn.ghost', { onclick: close }, 'לא משנה'),
+        h('button.btn.primary', { onclick: () => send(ta.value.trim()) }, 'שאל')));
+      ta.focus();
+    }
+
+    async function send(question) {
+      if (!question) return;
+      clear(box);
+      box.appendChild(h('h3', 'שאלה'));
+      box.appendChild(h('p.lead', question));
+      box.appendChild(waiting('חושב על תשובה…'));
+
+      try {
+        const out = await askQuestion({
+          course: s.course,
+          lessonTitle: s.lesson.title,
+          step: step(),
+          question,
+          signal: ctx.signal(),
+        });
+        if (ctx.stale()) { close(); return; }
+        paintAnswer(question, out);
+      } catch (e) {
+        if (ctx.stale() || (e && e.kind === 'aborted')) { close(); return; }
+        clear(box);
+        box.appendChild(h('h3', 'לא הצלחתי לענות'));
+        box.appendChild(errorBox(e, [
+          h('button.btn.primary', { onclick: () => send(question) }, 'נסה שוב'),
+          h('button.btn.ghost', { onclick: close }, 'סגור'),
+        ]));
+      }
+    }
+
+    function paintAnswer(question, out) {
+      clear(box);
+      box.appendChild(h('span.tag.explain', 'תשובה'));
+      box.appendChild(h('h3', { style: { marginTop: '10px' } }, question));
+      box.appendChild(md.render(out.text, 'teach'));
+      if (out.example) box.appendChild(md.render(out.example, 'teach'));
+      if (out.relevance === 'ahead') {
+        box.appendChild(h('div.note', 'שאלת קדימה — נגיע לזה בהמשך הקורס, וזה סימן טוב.'));
+      } else if (out.relevance === 'off_topic') {
+        box.appendChild(h('div.note', 'זה קצת מחוץ לקורס הזה. אם זה מעניין אותך — שווה נושא משלו.'));
+      }
+      box.appendChild(h('div.toolbar', { style: { marginTop: '14px' } },
+        h('button.btn.ghost', { onclick: () => paintAsk() }, 'עוד שאלה'),
+        h('button.btn.primary', { onclick: close }, 'תודה — נמשיך')));
+      announce('התקבלה תשובה');
+    }
+  }
+
   function paintExplain() {
     const st = step();
     const card = h('div.card',
@@ -3949,6 +4515,7 @@ function render(root, ctx, opts) {
     frame([
       s.stepIdx === 0 && s.body.intro ? h('p.sub', { style: { marginBottom: '6px' } }, s.body.intro) : null,
       card,
+      questionLink(),
       h('div.dock', h('div.toolbar',
         h('button.btn.primary.wide', {
           onclick: () => { s.phase = 'example'; paint(); },
@@ -3969,6 +4536,7 @@ function render(root, ctx, opts) {
     );
     frame([
       card,
+      questionLink(),
       h('div.dock', h('div.toolbar',
         h('button.btn.ghost', { onclick: () => { s.phase = 'explain'; paint(); } }, 'להסבר'),
         h('button.btn.primary', {
@@ -3995,7 +4563,9 @@ function render(root, ctx, opts) {
     });
     typed.value = s.typed;
 
-    const choiceBox = h('div.choices', (ex.choices || []).map((c, i) => h('button.choice', {
+    const choiceBox = h('div.choices', {
+      role: 'group', 'aria-label': ex.prompt,
+    }, (ex.choices || []).map((c, i) => h('button.choice', {
       type: 'button',
       'aria-pressed': c === s.picked ? 'true' : 'false',
       onclick: () => {
@@ -4029,18 +4599,22 @@ function render(root, ctx, opts) {
       disabled: ex.kind === 'choice' && !s.picked,
     }, 'בדוק את התשובה');
 
+    const hintBtn = h('button.btn.ghost.sm', {
+      disabled: s.hintShown,
+      onclick: () => {
+        s.hintShown = true;
+        hintBtn.disabled = true;
+        clear(hintSlot);
+        hintSlot.appendChild(h('div.note', h('b', 'רמז: '), md.inline(ex.hint)));
+        announce(`רמז: ${ex.hint}`);
+      },
+    }, 'רמז');
+
     frame([
       card,
+      questionLink(),
       h('div.dock', h('div.toolbar',
-        h('button.btn.ghost.sm', {
-          onclick: () => {
-            if (s.hintShown) return;
-            s.hintShown = true;
-            clear(hintSlot);
-            hintSlot.appendChild(h('div.note', h('b', 'רמז: '), md.inline(ex.hint)));
-            announce(`רמז: ${ex.hint}`);
-          },
-        }, 'רמז'),
+        hintBtn,
         h('button.btn.ghost.sm', {
           onclick: () => { s.revealed = true; grade('(לא ידעתי)', 'wrong'); },
         }, 'לא יודע'),
@@ -4063,6 +4637,7 @@ function render(root, ctx, opts) {
       // request for the answer. No model call, no pretending to have read it.
       finishGrade({
         verdict: 'wrong',
+        asked: true,
         opening: 'זה בסדר — עדיף לומר שלא יודעים מאשר לנחש.',
         why: ex.why || st.keyPoint || 'הרעיון הזה עוד לא ישב.',
         hint: ex.hint,
@@ -4107,6 +4682,7 @@ function render(root, ctx, opts) {
     const st = step();
     const ex = exercise();
     s.feedback = { ...fb, answer };
+    s.stepTries += 1;
 
     // The record: what was asked, what came back, and the label the tutor uses
     // later to remember what this learner finds hard.
@@ -4121,12 +4697,14 @@ function render(root, ctx, opts) {
       }]);
       lesson.pos = s.stepIdx;
       c.review = review.put(c.review, review.itemFrom({
-        course: c, lesson, step: st, exercise: ex, verdict: fb.verdict, attempts: s.attempts,
+        course: c, lesson, step: st, exercise: ex, verdict: fb.verdict, attempts: s.stepTries,
       }));
     });
 
     s.phase = 'feedback';
-    announce(fb.verdict === 'correct' ? 'נכון' : (fb.verdict === 'partly' ? 'חלקית' : 'לא נכון'));
+    announce(fb.asked
+      ? 'הנה התשובה'
+      : (fb.verdict === 'correct' ? 'נכון' : (fb.verdict === 'partly' ? 'חלקית' : 'לא נכון')));
     paint();
   }
 
@@ -4145,14 +4723,33 @@ function render(root, ctx, opts) {
       stepsLeft: s.body.steps.length - 1 - s.stepIdx,
     });
 
-    const head = { correct: 'נכון', partly: 'חלקית', wrong: 'עוד לא' }[fb.verdict];
+    /*
+     * "I don't know" is not a first miss. The answer is on the screen, so
+     * offering "try again" would be asking somebody to type back what they
+     * are looking at. What they need is the other explanation.
+     */
+    if (s.revealed && decision.action === 'retry') {
+      decision.action = 'reteach';
+      decision.why = 'ביקש לראות את התשובה';
+    }
+
+    /*
+     * Saying "I don't know" is recorded as a miss, because for the review
+     * schedule that is exactly what it is. It is not DRAWN as one: a red card
+     * for somebody who was honest rather than wrong teaches them to guess
+     * next time.
+     */
+    const tone = fb.asked ? 'partly' : fb.verdict;
+    const head = fb.asked
+      ? 'ביקשת לראות'
+      : { correct: 'נכון', partly: 'חלקית', wrong: 'עוד לא' }[fb.verdict];
     const reveal = fb.verdict === 'correct' || s.attempts >= 2 || s.revealed
       || decision.action === 'reteach';
 
     const card = h('div.card',
-      h('div', { class: `verdict ${fb.verdict}`, style: { marginTop: '0' } },
+      h('div', { class: `verdict ${tone}`, style: { marginTop: '0' } },
         h('div.vhead', h('span', { 'aria-hidden': 'true' },
-          fb.verdict === 'correct' ? '✓' : (fb.verdict === 'partly' ? '≈' : '×')), h('span', head)),
+          tone === 'correct' ? '✓' : (tone === 'partly' ? '≈' : '×')), h('span', head)),
         fb.opening ? h('p', md.inline(fb.opening)) : null,
         h('p', md.inline(fb.why)),
         fb.verdict !== 'correct' && fb.hint
@@ -4195,7 +4792,7 @@ function render(root, ctx, opts) {
         last ? 'לסיכום השיעור' : 'הצעד הבא ←'));
       if (decision.action === 'fast') {
         actions.push(h('button.btn.ghost', {
-          onclick: () => { finishLesson(true); },
+          onclick: () => { finishLesson(s.stepIdx + 1); },
         }, 'אני איתך — דלג לסוף'));
       }
     }
@@ -4211,10 +4808,11 @@ function render(root, ctx, opts) {
   }
 
   function advance(last) {
-    if (last) { finishLesson(false); return; }
+    if (last) { finishLesson(); return; }
     s.stepIdx += 1;
     s.phase = 'explain';
     s.attempts = 1;
+    s.stepTries = 0;
     s.picked = '';
     s.typed = '';
     s.feedback = null;
@@ -4282,23 +4880,26 @@ function render(root, ctx, opts) {
 
     frame([
       card,
+      questionLink(),
       h('div.dock', h('div.toolbar',
-        r.easier
-          ? h('button.btn.primary.wide', {
-            onclick: () => {
-              s.exercise = r.easier;
-              s.attempts = 1;
-              s.picked = '';
-              s.typed = '';
-              s.hintShown = false;
-              s.revealed = false;
-              s.phase = 'exercise';
-              paint();
-            },
-          }, 'עכשיו תרגיל קל יותר')
-          : h('button.btn.primary.wide', {
-            onclick: () => advance(s.stepIdx >= s.body.steps.length - 1),
-          }, 'המשך'),
+        /*
+         * When the model returned no easier exercise, the learner goes back to
+         * the original one rather than straight on. They have just been given a
+         * second explanation and missed twice; moving them forward with nothing
+         * checked is the moment a course stops knowing whether it is working.
+         */
+        h('button.btn.primary.wide', {
+          onclick: () => {
+            s.exercise = r.easier || null;
+            s.attempts = 1;
+            s.picked = '';
+            s.typed = '';
+            s.hintShown = false;
+            s.revealed = false;
+            s.phase = 'exercise';
+            paint();
+          },
+        }, r.easier ? 'עכשיו תרגיל קל יותר' : 'בוא ננסה את התרגיל שוב'),
       )),
     ]);
     focusStep(card);
@@ -4308,13 +4909,24 @@ function render(root, ctx, opts) {
    * The end of a lesson
    * ---------------------------------------------------------------- */
 
-  function finishLesson(skipped) {
+  /**
+   * Ends the lesson.
+   *
+   * `skippedFrom` is the index of the first step that was never shown, when
+   * the learner took the offer to jump ahead. It is stored rather than
+   * forgotten, because a lesson that skipped two steps must not summarise them
+   * as things "we learned here" — the summary reads that number and says what
+   * actually happened, and the plan screen can still send them back.
+   */
+  function finishLesson(skippedFrom) {
+    const from = Number.isFinite(skippedFrom) ? skippedFrom : s.body.steps.length;
     save((l) => {
       l.status = 'done';
       l.doneAt = Date.now();
       l.pos = 0;
-      l.skipped = !!skipped;
+      l.skippedFrom = from < s.body.steps.length ? from : 0;
     });
+    s.skippedFrom = from;
     s.phase = 'summary';
     announce('השיעור הושלם');
     paint();
@@ -4323,7 +4935,21 @@ function render(root, ctx, opts) {
   function paintSummary() {
     const c = store.courseById(courseId) || s.course;
     const results = (c.lessons[index].results || []);
-    const right = results.filter((r) => r.verdict === 'correct').length;
+    /*
+     * Steps solved, not answers given.
+     *
+     * `results` holds one row per ATTEMPT, so somebody who got both exercises
+     * right — one of them on the second try — was shown "2/3 correct" for a
+     * lesson they had fully solved. What the learner wants to know at the end
+     * of a lesson is how much of it they now have, and that is a count of
+     * steps.
+     */
+    const solved = new Set(results.filter((r) => r.verdict === 'correct').map((r) => r.stepId));
+    const seen = s.skippedFrom && s.skippedFrom < s.body.steps.length
+      ? s.skippedFrom
+      : s.body.steps.length;
+    const right = solved.size;
+    const skipped = s.body.steps.length - seen;
     const nextLesson = c.lessons[index + 1] || null;
     const dueSoon = (c.review || []).length;
 
@@ -4335,12 +4961,20 @@ function render(root, ctx, opts) {
 
       h('div.card',
         h('h3', 'מה למדנו כאן'),
-        s.body.summary.length
-          ? h('ul.bullets', s.body.summary.map((b) => h('li', md.inline(b))))
-          : h('ul.bullets', s.body.steps.map((st) => h('li', md.inline(st.keyPoint || st.title)))),
+        // A skipped lesson summarises what was actually taught, not what the
+        // model wrote for the parts nobody saw.
+        skipped > 0
+          ? h('ul.bullets', s.body.steps.slice(0, seen).map((st) => h('li', md.inline(st.keyPoint || st.title))))
+          : (s.body.summary.length
+            ? h('ul.bullets', s.body.summary.map((b) => h('li', md.inline(b))))
+            : h('ul.bullets', s.body.steps.map((st) => h('li', md.inline(st.keyPoint || st.title))))),
+        skipped > 0
+          ? h('div.note', `דילגת על ${skipped} ${skipped === 1 ? 'צעד' : 'צעדים'} בשיעור הזה. `
+            + 'אפשר לחזור אליהם מהתוכנית בכל רגע — הם עדיין כתובים.')
+          : null,
         results.length ? h('div.kpis',
-          h('div.kpi.mint', h('b', `${right}/${results.length}`), h('span', 'תרגילים נכונים')),
-          h('div.kpi.violet', h('b', String(s.body.steps.length)), h('span', 'צעדים')),
+          h('div.kpi.mint', h('b', `${right}/${seen}`), h('span', 'צעדים שפתרת')),
+          h('div.kpi.violet', h('b', String(results.length)), h('span', 'תשובות')),
           h('div.kpi', h('b', String(dueSoon)), h('span', 'בתור לחזרה')),
         ) : null,
       ),
@@ -4443,7 +5077,9 @@ function render(root, ctx, opts) {
     }, h('span.mk', String.fromCharCode(1488 + i)), h('span', c))));
 
     const card = h('div.card',
-      h('span.tag.exercise', `${item.courseName} · ${item.lessonTitle}`),
+      // A plain tag: amber means "exercise" everywhere else in this app, and a
+      // breadcrumb is not one.
+      h('span.tag', `${item.courseName} · ${item.lessonTitle}`),
       h('h3', { style: { marginTop: '10px' } }, 'זוכר את זה?'),
       md.render(item.prompt, 'teach'),
       item.kind === 'choice' ? choiceBox : typed,
@@ -4645,18 +5281,32 @@ function render(root, ctx) {
   const modelBox = h('div.field');
   const keyBox = h('div.field');
 
+  /*
+   * The description under the select changes; the select does not.
+   *
+   * Repainting the whole field from the select's own change handler replaces
+   * the element the browser is focused on, so choosing a model with the
+   * keyboard threw focus back to the top of the page mid-interaction. Only the
+   * one line that actually depends on the choice is rewritten.
+   */
   function paintModels() {
     clear(modelBox);
     const provider = client.providerById(providerId);
     const models = client.modelsOf(provider);
     if (!models.some((m) => m.value === model)) model = models[0].value;
 
+    const desc = h('div.fhint');
+    const say = () => {
+      const found = models.find((m) => m.value === model);
+      desc.textContent = (found && found.desc) || '';
+    };
+
     modelBox.appendChild(h('label', { for: 'model' }, 'איזה מודל'));
     modelBox.appendChild(h('select#model.select', {
-      onchange: (e) => { model = e.target.value; client.saveChoice(providerId, model); paintModels(); },
+      onchange: (e) => { model = e.target.value; client.saveChoice(providerId, model); say(); },
     }, models.map((m) => h('option', { value: m.value, selected: m.value === model }, `${m.label} — ${m.value}`))));
-    const desc = (models.find((m) => m.value === model) || {}).desc;
-    if (desc) modelBox.appendChild(h('div.fhint', desc));
+    say();
+    modelBox.appendChild(desc);
   }
 
   function paintKey() {
@@ -4707,7 +5357,8 @@ function render(root, ctx) {
     if (lend && !existing) {
       keyBox.appendChild(h('div.note',
         h('div', `כבר יש מפתח ${provider.label} שמור באפליקציית FitAI, שיושבת על אותו דומיין. `
-          + 'אפשר להשתמש בו גם כאן.'),
+          + 'אפשר להשתמש בו גם כאן. שים לב שזה יוצר עותק שני — מחיקת המפתח שם לא '
+          + 'תמחק אותו כאן, ולהפך.'),
         h('button.btn.sm', {
           style: { marginTop: '10px' },
           onclick: () => {
@@ -4779,10 +5430,14 @@ function render(root, ctx) {
             setTimeout(() => URL.revokeObjectURL(url), 1000);
           },
         }, 'ייצוא לקובץ'),
-        h('label.btn.sm', { for: 'importfile' }, 'טעינה מקובץ'),
-        h('input#importfile', {
-          type: 'file', accept: 'application/json,.json',
-          style: { position: 'absolute', width: '1px', height: '1px', opacity: '0' },
+        // A <label for> pointing at a visually hidden input is unreachable by
+        // keyboard and shows no focus ring. A button that opens the picker is
+        // both, and the input stays hidden with nothing pointing at it.
+        h('button.btn.sm', {
+          onclick: () => { const f = root.querySelector('#importfile'); if (f) f.click(); },
+        }, 'טעינה מקובץ'),
+        h('input#importfile.sr-only', {
+          type: 'file', accept: 'application/json,.json', tabindex: '-1', 'aria-hidden': 'true',
           onchange: (e) => {
             const file = e.target.files && e.target.files[0];
             if (!file) return;
@@ -4854,6 +5509,7 @@ let token = 0;
 let controller = null;
 let previous = { view: 'welcome', opts: null };
 let currentView = 'welcome';
+let currentOpts = null;
 
 const VIEWS = {
   welcome: welcome.render,
@@ -4880,8 +5536,14 @@ function go(view, opts) {
   // 'demo' is not a screen; it is a course that may need creating first.
   if (view === 'demo') return openDemo();
 
-  if (view !== currentView) previous = { view: currentView, opts: null };
+  /*
+   * One step of history, WITH its arguments. Remembering only the view name
+   * meant coming back from settings to a lesson re-entered whichever lesson
+   * the course happened to be pointing at, which is not where the reader was.
+   */
+  if (view !== currentView) previous = { view: currentView, opts: currentOpts };
   currentView = view;
+  currentOpts = opts || null;
 
   token += 1;
   if (controller) controller.abort();

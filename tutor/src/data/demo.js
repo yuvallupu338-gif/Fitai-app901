@@ -191,7 +191,7 @@ const LESSONS = [
             answer: '==',
             hint: 'אחד מהם שומר ערך. אתה לא רוצה לשמור כאן — אתה רוצה לשאול.',
             why: 'בתוך `if` תמיד שואלים, ולכן `==`. סימן `=` שם היה מנסה לשמור ערך במקום לבדוק.',
-            accept: ['==', '== '],
+            accept: ['=='],
             near: ['='],
           },
           reteach: {
@@ -363,6 +363,11 @@ export function demoCourse(id) {
  * Grading, without a model
  * ------------------------------------------------------------------ */
 
+/** The answer split into comparable pieces, so "המספר 3." contains "3". */
+function tokens(s) {
+  return String(s || '').split(/[^0-9A-Za-z\u0590-\u05FF=+*/<>._-]+/).filter(Boolean);
+}
+
 function loose(s) {
   return String(s === null || s === undefined ? '' : s)
     .toLowerCase()
@@ -386,8 +391,22 @@ export function gradeLocally(exercise, answer) {
   const accept = (exercise.accept || [exercise.answer]).map(loose).filter(Boolean);
   const near = (exercise.near || []).map(loose).filter(Boolean);
 
-  const hit = accept.some((a) => given === a || (a.length > 2 && given.includes(a)));
-  const close = !hit && near.some((a) => given === a || (a.length > 1 && given.includes(a)));
+  /*
+   * "3" and "המספר 3" are the same answer.
+   *
+   * Requiring an accepted answer to be at least three characters before
+   * allowing it to appear inside a longer reply meant that every short answer
+   * — a digit, an operator, a single word — had to be typed alone, and anybody
+   * who wrote a sentence around it was told they were wrong. A short answer is
+   * matched on a token boundary instead: present as its own word, not merely
+   * as a substring of another one.
+   */
+  const contains = (hay, needle) => (needle.length > 2
+    ? hay.includes(needle)
+    : tokens(hay).includes(needle));
+
+  const hit = accept.some((a) => given === a || contains(given, a));
+  const close = !hit && near.some((a) => given === a || contains(given, a));
   const verdict = hit ? 'correct' : (close ? 'partly' : 'wrong');
 
   const opening = {

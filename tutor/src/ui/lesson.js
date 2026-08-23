@@ -19,13 +19,14 @@
  * past. That is the only part of a lesson that outlives it.
  */
 
-import { h, clear, announce, focusStep } from '../core/dom.js';
+import { h, clear, announce, focusStep, modal } from '../core/dom.js';
 import * as store from '../core/store.js';
 import * as md from '../core/md.js';
 import * as pace from '../engine/pace.js';
 import * as review from '../engine/review.js';
-import { writeLesson, gradeAnswer, reteachStep } from '../ai/tutor.js';
+import { writeLesson, gradeAnswer, reteachStep, askQuestion } from '../ai/tutor.js';
 import { demoCourse, gradeLocally, demoReteach } from '../data/demo.js';
+import * as client from '../ai/client.js';
 import { waiting, errorBox, steps as stepBar } from './shell.js';
 
 export function render(root, ctx, opts) {
@@ -41,9 +42,17 @@ export function render(root, ctx, opts) {
     index,
     lesson: course.lessons[index],
     body: course.lessons[index].body,
-    stepIdx: Math.min(course.lessons[index].pos || 0, 99),
+    // A stored position from an older or hand-edited state must not index
+    // outside the lesson it belongs to; it is clamped again once the body is
+    // in hand and its real length is known.
+    stepIdx: Math.max(0, Math.min(course.lessons[index].pos || 0, 99)),
     phase: 'explain',
     attempts: 1,
+    // Attempts within the current exercise reset when a re-teach hands over an
+    // easier one; this does not. It is what the review schedule reads, so an
+    // idea that took two explanations and three tries does not come back in
+    // three days as though it were understood first time.
+    stepTries: 0,
     picked: '',
     typed: '',
     feedback: null,
@@ -51,6 +60,9 @@ export function render(root, ctx, opts) {
     exercise: null,
     hintShown: false,
     revealed: false,
+    // Set only when the learner takes the offer to jump ahead; read by the
+    // summary so it describes the lesson they had rather than the one written.
+    skippedFrom: 0,
   };
 
   if (!s.body) restoreOrFetch();
@@ -108,7 +120,15 @@ export function render(root, ctx, opts) {
       if (ctx.stale()) return;
       s.body = body;
       s.stepIdx = 0;
-      save((l) => { l.body = body; l.status = 'doing'; l.pos = 0; l.shed = false; });
+      save((l) => {
+        l.body = body;
+        // A finished lesson whose text was shed and is now being re-read is
+        // still finished. Flipping it back to 'doing' would take a percentage
+        // point off a course somebody had completed.
+        if (l.status !== 'done') l.status = 'doing';
+        l.pos = 0;
+        l.shed = false;
+      });
       paint();
     } catch (e) {
       if (ctx.stale() || (e && e.kind === 'aborted')) return;
@@ -167,6 +187,99 @@ export function render(root, ctx, opts) {
     return paintExplain();
   }
 
+  /*
+   * THE ONE PLACE THE LEARNER LEADS.
+   *
+   * Every other control on this screen moves the lesson forward on the tutor's
+   * terms, which is what makes this a course rather than a chat window. But a
+   * lesson you cannot interrupt with "wait, why?" is a video. So there is one
+   * link, on every teaching screen, and it takes one question — answered short,
+   * and then straight back to where you were.
+   */
+  function questionLink() {
+    return h('div', { style: { marginTop: '12px', textAlign: 'center' } },
+      h('button.linkbtn', { onclick: openQuestion }, 'משהו לא ברור? שאל את המורה'));
+  }
+
+  function openQuestion() {
+    const box = h('div');
+    const close = modal(box, { label: 'שאלה למורה' });
+    paintAsk();
+
+    function paintAsk() {
+      clear(box);
+      const ta = h('textarea#question.textarea', {
+        placeholder: 'למשל: למה זה לא עובד עם מספרים? מה ההבדל בין זה לבין…',
+        'aria-label': 'השאלה שלך',
+      });
+      box.appendChild(h('h3', 'מה לא ברור?'));
+      box.appendChild(h('p.lead', 'שאלה אחת, במילים שלך. התשובה תהיה קצרה, ואז חוזרים לשיעור.'));
+      box.appendChild(ta);
+
+      if (!client.anyKey()) {
+        // A canned course has canned lessons; it has no canned answers, and
+        // pretending otherwise would be the app inventing one.
+        box.appendChild(h('div.note',
+          'לשאלות צריך מודל — אין תשובות כתובות מראש. הזן מפתח API בהגדרות ותוכל לשאול '
+          + 'בכל שלב, גם בקורס ההדגמה.'));
+        box.appendChild(h('div.toolbar', { style: { marginTop: '12px' } },
+          h('button.btn.ghost', { onclick: close }, 'סגור'),
+          h('button.btn.primary', { onclick: () => { close(); ctx.go('settings'); } }, 'להגדרות')));
+        return;
+      }
+
+      box.appendChild(h('div.toolbar', { style: { marginTop: '14px' } },
+        h('button.btn.ghost', { onclick: close }, 'לא משנה'),
+        h('button.btn.primary', { onclick: () => send(ta.value.trim()) }, 'שאל')));
+      ta.focus();
+    }
+
+    async function send(question) {
+      if (!question) return;
+      clear(box);
+      box.appendChild(h('h3', 'שאלה'));
+      box.appendChild(h('p.lead', question));
+      box.appendChild(waiting('חושב על תשובה…'));
+
+      try {
+        const out = await askQuestion({
+          course: s.course,
+          lessonTitle: s.lesson.title,
+          step: step(),
+          question,
+          signal: ctx.signal(),
+        });
+        if (ctx.stale()) { close(); return; }
+        paintAnswer(question, out);
+      } catch (e) {
+        if (ctx.stale() || (e && e.kind === 'aborted')) { close(); return; }
+        clear(box);
+        box.appendChild(h('h3', 'לא הצלחתי לענות'));
+        box.appendChild(errorBox(e, [
+          h('button.btn.primary', { onclick: () => send(question) }, 'נסה שוב'),
+          h('button.btn.ghost', { onclick: close }, 'סגור'),
+        ]));
+      }
+    }
+
+    function paintAnswer(question, out) {
+      clear(box);
+      box.appendChild(h('span.tag.explain', 'תשובה'));
+      box.appendChild(h('h3', { style: { marginTop: '10px' } }, question));
+      box.appendChild(md.render(out.text, 'teach'));
+      if (out.example) box.appendChild(md.render(out.example, 'teach'));
+      if (out.relevance === 'ahead') {
+        box.appendChild(h('div.note', 'שאלת קדימה — נגיע לזה בהמשך הקורס, וזה סימן טוב.'));
+      } else if (out.relevance === 'off_topic') {
+        box.appendChild(h('div.note', 'זה קצת מחוץ לקורס הזה. אם זה מעניין אותך — שווה נושא משלו.'));
+      }
+      box.appendChild(h('div.toolbar', { style: { marginTop: '14px' } },
+        h('button.btn.ghost', { onclick: () => paintAsk() }, 'עוד שאלה'),
+        h('button.btn.primary', { onclick: close }, 'תודה — נמשיך')));
+      announce('התקבלה תשובה');
+    }
+  }
+
   function paintExplain() {
     const st = step();
     const card = h('div.card',
@@ -178,6 +291,7 @@ export function render(root, ctx, opts) {
     frame([
       s.stepIdx === 0 && s.body.intro ? h('p.sub', { style: { marginBottom: '6px' } }, s.body.intro) : null,
       card,
+      questionLink(),
       h('div.dock', h('div.toolbar',
         h('button.btn.primary.wide', {
           onclick: () => { s.phase = 'example'; paint(); },
@@ -198,6 +312,7 @@ export function render(root, ctx, opts) {
     );
     frame([
       card,
+      questionLink(),
       h('div.dock', h('div.toolbar',
         h('button.btn.ghost', { onclick: () => { s.phase = 'explain'; paint(); } }, 'להסבר'),
         h('button.btn.primary', {
@@ -224,7 +339,9 @@ export function render(root, ctx, opts) {
     });
     typed.value = s.typed;
 
-    const choiceBox = h('div.choices', (ex.choices || []).map((c, i) => h('button.choice', {
+    const choiceBox = h('div.choices', {
+      role: 'group', 'aria-label': ex.prompt,
+    }, (ex.choices || []).map((c, i) => h('button.choice', {
       type: 'button',
       'aria-pressed': c === s.picked ? 'true' : 'false',
       onclick: () => {
@@ -258,18 +375,22 @@ export function render(root, ctx, opts) {
       disabled: ex.kind === 'choice' && !s.picked,
     }, 'בדוק את התשובה');
 
+    const hintBtn = h('button.btn.ghost.sm', {
+      disabled: s.hintShown,
+      onclick: () => {
+        s.hintShown = true;
+        hintBtn.disabled = true;
+        clear(hintSlot);
+        hintSlot.appendChild(h('div.note', h('b', 'רמז: '), md.inline(ex.hint)));
+        announce(`רמז: ${ex.hint}`);
+      },
+    }, 'רמז');
+
     frame([
       card,
+      questionLink(),
       h('div.dock', h('div.toolbar',
-        h('button.btn.ghost.sm', {
-          onclick: () => {
-            if (s.hintShown) return;
-            s.hintShown = true;
-            clear(hintSlot);
-            hintSlot.appendChild(h('div.note', h('b', 'רמז: '), md.inline(ex.hint)));
-            announce(`רמז: ${ex.hint}`);
-          },
-        }, 'רמז'),
+        hintBtn,
         h('button.btn.ghost.sm', {
           onclick: () => { s.revealed = true; grade('(לא ידעתי)', 'wrong'); },
         }, 'לא יודע'),
@@ -292,6 +413,7 @@ export function render(root, ctx, opts) {
       // request for the answer. No model call, no pretending to have read it.
       finishGrade({
         verdict: 'wrong',
+        asked: true,
         opening: 'זה בסדר — עדיף לומר שלא יודעים מאשר לנחש.',
         why: ex.why || st.keyPoint || 'הרעיון הזה עוד לא ישב.',
         hint: ex.hint,
@@ -336,6 +458,7 @@ export function render(root, ctx, opts) {
     const st = step();
     const ex = exercise();
     s.feedback = { ...fb, answer };
+    s.stepTries += 1;
 
     // The record: what was asked, what came back, and the label the tutor uses
     // later to remember what this learner finds hard.
@@ -350,12 +473,14 @@ export function render(root, ctx, opts) {
       }]);
       lesson.pos = s.stepIdx;
       c.review = review.put(c.review, review.itemFrom({
-        course: c, lesson, step: st, exercise: ex, verdict: fb.verdict, attempts: s.attempts,
+        course: c, lesson, step: st, exercise: ex, verdict: fb.verdict, attempts: s.stepTries,
       }));
     });
 
     s.phase = 'feedback';
-    announce(fb.verdict === 'correct' ? 'נכון' : (fb.verdict === 'partly' ? 'חלקית' : 'לא נכון'));
+    announce(fb.asked
+      ? 'הנה התשובה'
+      : (fb.verdict === 'correct' ? 'נכון' : (fb.verdict === 'partly' ? 'חלקית' : 'לא נכון')));
     paint();
   }
 
@@ -374,14 +499,33 @@ export function render(root, ctx, opts) {
       stepsLeft: s.body.steps.length - 1 - s.stepIdx,
     });
 
-    const head = { correct: 'נכון', partly: 'חלקית', wrong: 'עוד לא' }[fb.verdict];
+    /*
+     * "I don't know" is not a first miss. The answer is on the screen, so
+     * offering "try again" would be asking somebody to type back what they
+     * are looking at. What they need is the other explanation.
+     */
+    if (s.revealed && decision.action === 'retry') {
+      decision.action = 'reteach';
+      decision.why = 'ביקש לראות את התשובה';
+    }
+
+    /*
+     * Saying "I don't know" is recorded as a miss, because for the review
+     * schedule that is exactly what it is. It is not DRAWN as one: a red card
+     * for somebody who was honest rather than wrong teaches them to guess
+     * next time.
+     */
+    const tone = fb.asked ? 'partly' : fb.verdict;
+    const head = fb.asked
+      ? 'ביקשת לראות'
+      : { correct: 'נכון', partly: 'חלקית', wrong: 'עוד לא' }[fb.verdict];
     const reveal = fb.verdict === 'correct' || s.attempts >= 2 || s.revealed
       || decision.action === 'reteach';
 
     const card = h('div.card',
-      h('div', { class: `verdict ${fb.verdict}`, style: { marginTop: '0' } },
+      h('div', { class: `verdict ${tone}`, style: { marginTop: '0' } },
         h('div.vhead', h('span', { 'aria-hidden': 'true' },
-          fb.verdict === 'correct' ? '✓' : (fb.verdict === 'partly' ? '≈' : '×')), h('span', head)),
+          tone === 'correct' ? '✓' : (tone === 'partly' ? '≈' : '×')), h('span', head)),
         fb.opening ? h('p', md.inline(fb.opening)) : null,
         h('p', md.inline(fb.why)),
         fb.verdict !== 'correct' && fb.hint
@@ -424,7 +568,7 @@ export function render(root, ctx, opts) {
         last ? 'לסיכום השיעור' : 'הצעד הבא ←'));
       if (decision.action === 'fast') {
         actions.push(h('button.btn.ghost', {
-          onclick: () => { finishLesson(true); },
+          onclick: () => { finishLesson(s.stepIdx + 1); },
         }, 'אני איתך — דלג לסוף'));
       }
     }
@@ -440,10 +584,11 @@ export function render(root, ctx, opts) {
   }
 
   function advance(last) {
-    if (last) { finishLesson(false); return; }
+    if (last) { finishLesson(); return; }
     s.stepIdx += 1;
     s.phase = 'explain';
     s.attempts = 1;
+    s.stepTries = 0;
     s.picked = '';
     s.typed = '';
     s.feedback = null;
@@ -511,23 +656,26 @@ export function render(root, ctx, opts) {
 
     frame([
       card,
+      questionLink(),
       h('div.dock', h('div.toolbar',
-        r.easier
-          ? h('button.btn.primary.wide', {
-            onclick: () => {
-              s.exercise = r.easier;
-              s.attempts = 1;
-              s.picked = '';
-              s.typed = '';
-              s.hintShown = false;
-              s.revealed = false;
-              s.phase = 'exercise';
-              paint();
-            },
-          }, 'עכשיו תרגיל קל יותר')
-          : h('button.btn.primary.wide', {
-            onclick: () => advance(s.stepIdx >= s.body.steps.length - 1),
-          }, 'המשך'),
+        /*
+         * When the model returned no easier exercise, the learner goes back to
+         * the original one rather than straight on. They have just been given a
+         * second explanation and missed twice; moving them forward with nothing
+         * checked is the moment a course stops knowing whether it is working.
+         */
+        h('button.btn.primary.wide', {
+          onclick: () => {
+            s.exercise = r.easier || null;
+            s.attempts = 1;
+            s.picked = '';
+            s.typed = '';
+            s.hintShown = false;
+            s.revealed = false;
+            s.phase = 'exercise';
+            paint();
+          },
+        }, r.easier ? 'עכשיו תרגיל קל יותר' : 'בוא ננסה את התרגיל שוב'),
       )),
     ]);
     focusStep(card);
@@ -537,13 +685,24 @@ export function render(root, ctx, opts) {
    * The end of a lesson
    * ---------------------------------------------------------------- */
 
-  function finishLesson(skipped) {
+  /**
+   * Ends the lesson.
+   *
+   * `skippedFrom` is the index of the first step that was never shown, when
+   * the learner took the offer to jump ahead. It is stored rather than
+   * forgotten, because a lesson that skipped two steps must not summarise them
+   * as things "we learned here" — the summary reads that number and says what
+   * actually happened, and the plan screen can still send them back.
+   */
+  function finishLesson(skippedFrom) {
+    const from = Number.isFinite(skippedFrom) ? skippedFrom : s.body.steps.length;
     save((l) => {
       l.status = 'done';
       l.doneAt = Date.now();
       l.pos = 0;
-      l.skipped = !!skipped;
+      l.skippedFrom = from < s.body.steps.length ? from : 0;
     });
+    s.skippedFrom = from;
     s.phase = 'summary';
     announce('השיעור הושלם');
     paint();
@@ -552,7 +711,21 @@ export function render(root, ctx, opts) {
   function paintSummary() {
     const c = store.courseById(courseId) || s.course;
     const results = (c.lessons[index].results || []);
-    const right = results.filter((r) => r.verdict === 'correct').length;
+    /*
+     * Steps solved, not answers given.
+     *
+     * `results` holds one row per ATTEMPT, so somebody who got both exercises
+     * right — one of them on the second try — was shown "2/3 correct" for a
+     * lesson they had fully solved. What the learner wants to know at the end
+     * of a lesson is how much of it they now have, and that is a count of
+     * steps.
+     */
+    const solved = new Set(results.filter((r) => r.verdict === 'correct').map((r) => r.stepId));
+    const seen = s.skippedFrom && s.skippedFrom < s.body.steps.length
+      ? s.skippedFrom
+      : s.body.steps.length;
+    const right = solved.size;
+    const skipped = s.body.steps.length - seen;
     const nextLesson = c.lessons[index + 1] || null;
     const dueSoon = (c.review || []).length;
 
@@ -564,12 +737,20 @@ export function render(root, ctx, opts) {
 
       h('div.card',
         h('h3', 'מה למדנו כאן'),
-        s.body.summary.length
-          ? h('ul.bullets', s.body.summary.map((b) => h('li', md.inline(b))))
-          : h('ul.bullets', s.body.steps.map((st) => h('li', md.inline(st.keyPoint || st.title)))),
+        // A skipped lesson summarises what was actually taught, not what the
+        // model wrote for the parts nobody saw.
+        skipped > 0
+          ? h('ul.bullets', s.body.steps.slice(0, seen).map((st) => h('li', md.inline(st.keyPoint || st.title))))
+          : (s.body.summary.length
+            ? h('ul.bullets', s.body.summary.map((b) => h('li', md.inline(b))))
+            : h('ul.bullets', s.body.steps.map((st) => h('li', md.inline(st.keyPoint || st.title))))),
+        skipped > 0
+          ? h('div.note', `דילגת על ${skipped} ${skipped === 1 ? 'צעד' : 'צעדים'} בשיעור הזה. `
+            + 'אפשר לחזור אליהם מהתוכנית בכל רגע — הם עדיין כתובים.')
+          : null,
         results.length ? h('div.kpis',
-          h('div.kpi.mint', h('b', `${right}/${results.length}`), h('span', 'תרגילים נכונים')),
-          h('div.kpi.violet', h('b', String(s.body.steps.length)), h('span', 'צעדים')),
+          h('div.kpi.mint', h('b', `${right}/${seen}`), h('span', 'צעדים שפתרת')),
+          h('div.kpi.violet', h('b', String(results.length)), h('span', 'תשובות')),
           h('div.kpi', h('b', String(dueSoon)), h('span', 'בתור לחזרה')),
         ) : null,
       ),

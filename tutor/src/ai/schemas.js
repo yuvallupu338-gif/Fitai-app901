@@ -211,4 +211,30 @@ export const RETEACH = {
   },
 };
 
-export const TOOLS = { ASK_PLACEMENT, PLAN_COURSE, WRITE_LESSON, GRADE_ANSWER, RETEACH };
+/* ------------------------------------------------------------------ *
+ * 6. Answering a question the learner asked
+ * ------------------------------------------------------------------ */
+
+export const ANSWER_QUESTION = {
+  name: 'answer_question',
+  description: 'עונה על שאלה אחת של הלומד על מה שנלמד עכשיו, קצר ולעניין.',
+  schema: {
+    type: 'object',
+    properties: {
+      answer: str(
+        'התשובה. קצרה — 2–5 משפטים. עונה על מה שנשאל ולא על משהו סמוך. '
+        + 'אם השאלה חורגת מהשיעור, ענה בקצרה ואמור שנגיע לזה בהמשך.', 900),
+      example: str('דוגמה קצרה אחת, רק אם היא באמת מבהירה. אפשר להשאיר ריק.', 700),
+      relevance: {
+        type: 'string', enum: ['on_topic', 'ahead', 'off_topic'],
+        description: 'on_topic = על החומר הנוכחי. ahead = נכון אבל מוקדם. off_topic = לא קשור לקורס.',
+      },
+    },
+    required: ['answer', 'relevance'],
+    additionalProperties: false,
+  },
+};
+
+export const TOOLS = {
+  ASK_PLACEMENT, PLAN_COURSE, WRITE_LESSON, GRADE_ANSWER, RETEACH, ANSWER_QUESTION,
+};

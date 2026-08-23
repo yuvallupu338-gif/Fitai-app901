@@ -23,18 +23,32 @@ export function render(root, ctx) {
   const modelBox = h('div.field');
   const keyBox = h('div.field');
 
+  /*
+   * The description under the select changes; the select does not.
+   *
+   * Repainting the whole field from the select's own change handler replaces
+   * the element the browser is focused on, so choosing a model with the
+   * keyboard threw focus back to the top of the page mid-interaction. Only the
+   * one line that actually depends on the choice is rewritten.
+   */
   function paintModels() {
     clear(modelBox);
     const provider = client.providerById(providerId);
     const models = client.modelsOf(provider);
     if (!models.some((m) => m.value === model)) model = models[0].value;
 
+    const desc = h('div.fhint');
+    const say = () => {
+      const found = models.find((m) => m.value === model);
+      desc.textContent = (found && found.desc) || '';
+    };
+
     modelBox.appendChild(h('label', { for: 'model' }, 'איזה מודל'));
     modelBox.appendChild(h('select#model.select', {
-      onchange: (e) => { model = e.target.value; client.saveChoice(providerId, model); paintModels(); },
+      onchange: (e) => { model = e.target.value; client.saveChoice(providerId, model); say(); },
     }, models.map((m) => h('option', { value: m.value, selected: m.value === model }, `${m.label} — ${m.value}`))));
-    const desc = (models.find((m) => m.value === model) || {}).desc;
-    if (desc) modelBox.appendChild(h('div.fhint', desc));
+    say();
+    modelBox.appendChild(desc);
   }
 
   function paintKey() {
@@ -85,7 +99,8 @@ export function render(root, ctx) {
     if (lend && !existing) {
       keyBox.appendChild(h('div.note',
         h('div', `כבר יש מפתח ${provider.label} שמור באפליקציית FitAI, שיושבת על אותו דומיין. `
-          + 'אפשר להשתמש בו גם כאן.'),
+          + 'אפשר להשתמש בו גם כאן. שים לב שזה יוצר עותק שני — מחיקת המפתח שם לא '
+          + 'תמחק אותו כאן, ולהפך.'),
         h('button.btn.sm', {
           style: { marginTop: '10px' },
           onclick: () => {
@@ -157,10 +172,14 @@ export function render(root, ctx) {
             setTimeout(() => URL.revokeObjectURL(url), 1000);
           },
         }, 'ייצוא לקובץ'),
-        h('label.btn.sm', { for: 'importfile' }, 'טעינה מקובץ'),
-        h('input#importfile', {
-          type: 'file', accept: 'application/json,.json',
-          style: { position: 'absolute', width: '1px', height: '1px', opacity: '0' },
+        // A <label for> pointing at a visually hidden input is unreachable by
+        // keyboard and shows no focus ring. A button that opens the picker is
+        // both, and the input stays hidden with nothing pointing at it.
+        h('button.btn.sm', {
+          onclick: () => { const f = root.querySelector('#importfile'); if (f) f.click(); },
+        }, 'טעינה מקובץ'),
+        h('input#importfile.sr-only', {
+          type: 'file', accept: 'application/json,.json', tabindex: '-1', 'aria-hidden': 'true',
           onchange: (e) => {
             const file = e.target.files && e.target.files[0];
             if (!file) return;

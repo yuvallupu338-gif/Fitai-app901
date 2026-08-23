@@ -68,7 +68,9 @@ export function render(root, ctx, opts) {
     }, h('span.mk', String.fromCharCode(1488 + i)), h('span', c))));
 
     const card = h('div.card',
-      h('span.tag.exercise', `${item.courseName} · ${item.lessonTitle}`),
+      // A plain tag: amber means "exercise" everywhere else in this app, and a
+      // breadcrumb is not one.
+      h('span.tag', `${item.courseName} · ${item.lessonTitle}`),
       h('h3', { style: { marginTop: '10px' } }, 'זוכר את זה?'),
       md.render(item.prompt, 'teach'),
       item.kind === 'choice' ? choiceBox : typed,

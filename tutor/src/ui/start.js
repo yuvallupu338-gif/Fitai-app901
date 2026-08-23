@@ -47,10 +47,9 @@ export function render(root, ctx, opts) {
     clear(root);
     ctx.bar({ title: 'נושא חדש', back: () => ctx.go('welcome') });
 
-    const topic = h('input.input', { type: 'text', value: s.topic, 'aria-label': 'הנושא' });
-    const why = h('textarea.textarea', {
+    const topic = h('input#topic.input', { type: 'text', value: s.topic });
+    const why = h('textarea#why.textarea', {
       placeholder: 'לא חובה. למשל: אני רוצה להבין את הקוד של החברה, או פשוט סקרן.',
-      'aria-label': 'למה זה מעניין אותך',
     });
     why.value = s.why;
 
@@ -69,10 +68,10 @@ export function render(root, ctx, opts) {
       h('div.eyebrow', 'שלב 1 מתוך 2'),
       h('h2', 'מה אנחנו לומדים?'),
       h('div.card',
-        h('div.field', h('label', 'הנושא'), topic,
+        h('div.field', h('label', { for: 'topic' }, 'הנושא'), topic,
           h('div.fhint', 'ככל שזה יותר מדויק, השיעור יהיה יותר שלך. '
             + '"אנגלית" זה נושא; "אנגלית לראיון עבודה בהייטק" זה קורס.')),
-        h('div.field', h('label', 'למה זה מעניין אותך?'), why),
+        h('div.field', h('label', { for: 'why' }, 'למה זה מעניין אותך?'), why),
         h('div.field', h('span.flabel', 'כמה זמן יש לך?'), timeChips,
           h('div.fhint', 'זה קובע כמה שיעורים בתוכנית ובאיזה אורך, לא כמה מהר תתקדם.')),
       ),
@@ -104,7 +103,7 @@ export function render(root, ctx, opts) {
     root.appendChild(h('section.hero-in', { style: { paddingTop: '18px' } },
       h('div.eyebrow', 'שלב 2 מתוך 2'),
       h('h2', 'רגע, אני חושב על השאלות'),
-      h('p.sub', `מכין שתיים-שלוש שאלות קצרות על ${s.topic}, כדי לדעת מאיפה להתחיל.`),
+      h('p.sub', `מכין כמה שאלות קצרות על ${s.topic}, כדי לדעת מאיפה להתחיל.`),
       waiting('כותב שאלות…'),
     ));
 
@@ -135,7 +134,7 @@ export function render(root, ctx, opts) {
     const card = h('div.card');
     let picked = s.answers[s.at] || '';
 
-    const openBox = h('textarea.textarea', {
+    const openBox = h('textarea#answer.textarea', {
       placeholder: 'תשובה קצרה במילים שלך. אין תשובה נכונה כאן.',
       'aria-label': q.q,
     });
