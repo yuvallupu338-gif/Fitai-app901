@@ -25,11 +25,15 @@
  * wall of stone has no visible tile boundary.
  */
 
-import { hash2, hash3 } from '../core/rng.js';
+import { hash2 } from '../core/rng.js';
 import { allTextureNames } from '../world/blocks.js';
 
 export const TEX_SIZE = 64;
 const G = 16;                        /* the logical grid — Minecraft's own */
+
+/* One stone field, shared by the stone block and by every ore drawn on top of
+ * it, so a vein in a wall is the same rock as the wall around it. */
+const STONE_SEED = 0x1001;
 
 /* ------------------------------------------------------------------ *
  * A small drawing surface
@@ -77,13 +81,23 @@ class Tile {
 const n1 = (x, y, s) => hash2(((x % G) + G) % G, ((y % G) + G) % G, s) / 4294967296;
 const n2 = (x, y, s) => hash2(x, y, s) / 4294967296;
 
-/* Smooth, wrapping value noise at a chosen cell size. */
+/*
+ * Smooth value noise at roughly the requested cell size.
+ *
+ * "Roughly" is the whole point: the requested size is rounded to a whole
+ * number of cells across the grid and the *effective* size is derived back
+ * from that count. Asking for cells 2.6 texels wide and getting 2.667 is
+ * invisible; getting a period of 15.6 texels on a 16-texel tile is a seam down
+ * every wall in the game, so the rounding happens here once rather than in
+ * thirty call sites that would each have to remember.
+ */
 function smoothN(x, y, cell, s) {
-  const fx = x / cell, fy = y / cell;
+  const m = Math.max(1, Math.round(G / cell));
+  const eff = G / m;
+  const fx = x / eff, fy = y / eff;
   const x0 = Math.floor(fx), y0 = Math.floor(fy);
   const tx = fx - x0, ty = fy - y0;
   const sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty);
-  const m = Math.max(1, Math.round(G / cell));
   const w = (v) => ((v % m) + m) % m;
   const a = n2(w(x0), w(y0), s), b = n2(w(x0 + 1), w(y0), s);
   const c = n2(w(x0), w(y0 + 1), s), d = n2(w(x0 + 1), w(y0 + 1), s);
@@ -211,6 +225,21 @@ function bark(t, light, dark, s) {
   }
 }
 
+/* Birch's black lenticels: short horizontal dashes, sparse, never on the seam. */
+function birchMarks(t, s) {
+  for (let i = 0; i < 5; i++) {
+    const y = Math.floor(n2(i, 0, s) * G);
+    const x0 = Math.floor(n2(i, 1, s) * G);
+    const len = 2 + Math.floor(n2(i, 2, s) * 2);
+    for (let k = 0; k < len; k++) {
+      const f = k === 0 || k === len - 1 ? 0.42 : 0.2;
+      const j = ((y * G) + ((x0 + k) % G));
+      t.r[j] *= f; t.g[j] *= f; t.b[j] *= f;
+      t.h[j] = 0.36;
+    }
+  }
+}
+
 /* Log end: concentric rings around an off-centre heart. */
 function rings(t, light, dark, s) {
   const cx = G / 2 + (n2(0, 0, s) - 0.5) * 2;
@@ -233,7 +262,7 @@ function rings(t, light, dark, s) {
 
 /* Ore: the stone field with a handful of raised, rimmed blobs on it. */
 function ore(t, gem, s, count = 6) {
-  speckle(t, [125, 125, 125], 0.13, 0x57, 0.1);
+  speckle(t, [125, 125, 125], 0.13, STONE_SEED, 0.1);
   for (let i = 0; i < count; i++) {
     const cx = n2(i, 1, s) * G;
     const cy = n2(i, 2, s) * G;
@@ -261,11 +290,18 @@ function ore(t, gem, s, count = 6) {
 function leaves(t, s, density = 0.86, tone = 1) {
   for (let y = 0; y < G; y++) {
     for (let x = 0; x < G; x++) {
-      const cluster = smoothN(x, y, 3.2, s);
+      /* Two octaves: lumps the size of a handful of leaves, and a finer one
+       * that breaks their outlines up. One octave alone gives either a soggy
+       * blur or television static — the mix is what reads as a canopy. */
+      const lump = smoothN(x, y, 4, s);
+      const leaf = smoothN(x, y, 2, s + 101);
+      const cluster = clamp01(lump * 0.62 + leaf * 0.38);
       const fine = n1(x, y, s + 5);
-      const l = clamp01(0.56 + cluster * 0.42 + (fine - 0.5) * 0.26) * tone;
-      const hole = (cluster * 0.7 + fine * 0.3) < (1 - density) * 1.35;
-      t.set(x, y, l, l, l, hole ? 0 : 1, 0.4 + cluster * 0.4);
+      const l = clamp01(0.70 + (cluster - 0.5) * 0.5 + (fine - 0.5) * 0.16) * tone;
+      /* Holes follow the gaps between lumps rather than being sprinkled at
+       * random, so light comes through a canopy in patches, not as a haze. */
+      const hole = (cluster * 0.82 + fine * 0.18) < (1 - density) * 2.6;
+      t.set(x, y, l, l, l, hole ? 0 : 1, 0.34 + cluster * 0.5);
     }
   }
 }
@@ -282,7 +318,7 @@ function cloth(t, base, s) {
 }
 
 /* A solid mineral block: flat colour, a faint facet pattern, smooth. */
-function metal(t, base, s, facet = 0.08) {
+function metal(t, base, s, facet = 0.22) {
   for (let y = 0; y < G; y++) {
     for (let x = 0; x < G; x++) {
       const inset = (x === 0 || y === 0) ? 1.14 : (x === G - 1 || y === G - 1) ? 0.86 : 1;
@@ -320,7 +356,10 @@ function bricks(t, brick, mortar, s) {
       const lx = (x + off) % bw;
       const ly = y % bh;
       const isMortar = ly === 0 || lx === 0;
-      const idx = Math.floor((x + off) / bw) + row * 7;
+      /* Modulo the two bricks that fit across the tile: on the offset rows a
+       * brick straddles the seam, and without the wrap its two halves would
+       * get different tones and show the join. */
+      const idx = (Math.floor((x + off) / bw) % (G / bw)) + row * 7;
       const tone = 0.86 + n2(idx, row, s) * 0.3;
       const grain = 1 + (n1(x, y, s + 4) - 0.5) * 0.14;
       const c = isMortar ? mortar : brick;
@@ -403,10 +442,10 @@ function blades(t, s, tall) {
       const y = G - 1 - k;
       const p = k / h;
       const x = Math.round(x0 + bend * p * p);
-      const l = clamp01(0.55 + p * 0.42 + (n2(i, k, s) - 0.5) * 0.16);
+      const l = clamp01(0.72 + p * 0.24 + (n2(i, k, s) - 0.5) * 0.14);
       t.set(x, y, l, l, l, 1, 0.5 + p * 0.2);
       if (k < h - 2 && n2(i, k + 20, s) > 0.62) {
-        t.set(x + 1, y, l * 0.86, l * 0.86, l * 0.86, 1, 0.5);
+        t.set(x + 1, y, l * 0.9, l * 0.9, l * 0.9, 1, 0.5);
       }
     }
   }
@@ -465,7 +504,7 @@ const WOOL_COLOURS = {
 const RECIPES = {};
 
 /* --- stone family ------------------------------------------------- */
-RECIPES.stone = (t) => { speckle(t, [125, 125, 125], 0.13, 0x1001, 0.1); t.rough = 0.94; };
+RECIPES.stone = (t) => { speckle(t, [125, 125, 125], 0.13, STONE_SEED, 0.1); t.rough = 0.94; };
 RECIPES.granite = (t) => { clumps(t, [149, 103, 85], [180, 133, 110], 4, 0x1002); t.rough = 0.88; };
 RECIPES.diorite = (t) => { clumps(t, [188, 188, 190], [225, 226, 227], 4, 0x1003); t.rough = 0.86; };
 RECIPES.andesite = (t) => { clumps(t, [124, 124, 126], [153, 154, 155], 4, 0x1004); t.rough = 0.9; };
@@ -506,7 +545,7 @@ RECIPES.coarse_dirt = (t) => { clumps(t, [119, 85, 59], [90, 63, 42], 2.6, 0x200
 RECIPES.grass_top = (t) => {
   /* Greyscale: the biome tint supplies the green at draw time. */
   for (let y = 0; y < G; y++) for (let x = 0; x < G; x++) {
-    const v = clamp01(0.72 + smoothN(x, y, 2.6, 0x2003) * 0.34 + (n1(x, y, 0x2013) - 0.5) * 0.2);
+    const v = clamp01(0.78 + (smoothN(x, y, 2.6, 0x2003) - 0.5) * 0.34 + (n1(x, y, 0x2013) - 0.5) * 0.16);
     t.set(x, y, v, v, v, 1, 0.45 + v * 0.2);
   }
   t.rough = 0.98;
@@ -518,7 +557,7 @@ RECIPES.grass_side = (t) => {
   for (let x = 0; x < G; x++) {
     const depth = 3 + Math.floor(n1(x, 0, 0x2004) * 3);
     for (let y = 0; y < depth; y++) {
-      const v = clamp01(0.74 + smoothN(x, y, 2.6, 0x2003) * 0.3);
+      const v = clamp01(0.78 + (smoothN(x, y, 2.6, 0x2003) - 0.5) * 0.3);
       t.set(x, y, v, v, v, 1, 0.55);
     }
   }
@@ -548,8 +587,8 @@ RECIPES.sand = (t) => {
   speckle(t, [219, 207, 163], 0.07, 0x2010, 0.06);
   /* The four-dot dither, which is most of what makes sand read as sand. */
   for (let y = 0; y < G; y++) for (let x = 0; x < G; x++) {
-    if ((x + y) % 4 === 0 && n1(x, y, 0x2011) > 0.45) t.shade(x, y, 1.09);
-    if ((x * 3 + y) % 7 === 0 && n1(x, y, 0x2012) > 0.6) t.shade(x, y, 0.93);
+    if ((x + y) % 4 === 0 && n1(x, y, 0x2011) > 0.4) t.shade(x, y, 1.13);
+    if ((x + 2 * y) % 4 === 0 && n1(x, y, 0x2012) > 0.55) t.shade(x, y, 0.9);
   }
   t.rough = 1; t.grain = 0.12;
 };
@@ -559,11 +598,11 @@ RECIPES.sandstone_bottom = (t) => { speckle(t, [216, 206, 160], 0.06, 0x2015, 0.
 RECIPES.sandstone_side = (t) => {
   speckle(t, [219, 209, 165], 0.05, 0x2016, 0.05);
   for (let y = 0; y < G; y++) {
-    const band = Math.floor(y / 5);
+    const band = y >> 2;
     for (let x = 0; x < G; x++) {
       const f = 0.94 + n2(band, x >> 2, 0x2017) * 0.12;
-      t.shade(x, y, y % 5 === 0 ? f * 0.86 : f);
-      if (y % 5 === 0) t.h[y * G + x] = 0.34;
+      t.shade(x, y, y % 4 === 0 ? f * 0.86 : f);
+      if (y % 4 === 0) t.h[y * G + x] = 0.34;
     }
   }
 };
@@ -586,12 +625,20 @@ RECIPES.lava = (t) => {
 RECIPES.lava_flow = (t) => { liquid(t, [140, 36, 4], [255, 176, 60], 0x3004, false); t.emit = 0.9; t.rough = 0.55; };
 
 /* --- wood ----------------------------------------------------------- */
-for (const k of Object.keys(WOOD)) {
-  RECIPES[`${k}_planks`] = (t) => { planks(t, WOOD[k][0], WOOD[k][1], 0x4000 + k.length); t.rough = 0.88; t.bevel = 0.3; };
-  RECIPES[`${k}_log`] = (t) => { bark(t, BARK[k][0], BARK[k][1], 0x4100 + k.length); t.rough = 0.95; };
-  RECIPES[`${k}_log_top`] = (t) => { rings(t, WOOD[k][0], WOOD[k][1], 0x4200 + k.length); t.rough = 0.9; };
-  RECIPES[`${k}_leaves`] = (t) => { leaves(t, 0x4300 + k.length, k === 'spruce' ? 0.9 : 0.84, LEAF_TONE[k]); t.rough = 0.95; t.sss = 0.6; };
-}
+/* The seed is the species' index, not its name length: `spruce`, `jungle` and
+ * `acacia` are all six letters, and seeding by length gave all three the same
+ * grain, the same knots and the same rings in three different browns. */
+Object.keys(WOOD).forEach((k, wi) => {
+  RECIPES[`${k}_planks`] = (t) => { planks(t, WOOD[k][0], WOOD[k][1], 0x4000 + wi * 31); t.rough = 0.88; t.bevel = 0.3; };
+  RECIPES[`${k}_log`] = (t) => {
+    bark(t, BARK[k][0], BARK[k][1], 0x4100 + wi * 31);
+    /* Birch is the one bark nobody would recognise without its markings. */
+    if (k === 'birch') birchMarks(t, 0x4180);
+    t.rough = 0.95;
+  };
+  RECIPES[`${k}_log_top`] = (t) => { rings(t, WOOD[k][0], WOOD[k][1], 0x4200 + wi * 31); t.rough = 0.9; };
+  RECIPES[`${k}_leaves`] = (t) => { leaves(t, 0x4300 + wi * 31, k === 'spruce' ? 0.9 : 0.84, LEAF_TONE[k]); t.rough = 0.95; t.sss = 0.6; };
+});
 
 /* --- built ---------------------------------------------------------- */
 RECIPES.glass = (t) => { glass(t, 0.86, 0.94, 0.97, 0x5001); t.rough = 0.03; t.sss = 0.5; };
@@ -685,9 +732,9 @@ RECIPES.emerald_ore = (t) => { ore(t, [40, 200, 90], 0x6008, 4); t.rough = 0.35;
 RECIPES.coal_block = (t) => { speckle(t, [23, 23, 23], 0.3, 0x6009, 0.2); t.rough = 0.85; };
 RECIPES.iron_block = (t) => { metal(t, [220, 220, 220], 0x600a); t.metal = 0.95; t.rough = 0.28; };
 RECIPES.gold_block = (t) => { metal(t, [247, 213, 79], 0x600b); t.metal = 0.98; t.rough = 0.16; };
-RECIPES.diamond_block = (t) => { gemBlock(t, [98, 219, 214], 0x600c); t.metal = 0.2; t.rough = 0.12; t.sss = 0.5; };
-RECIPES.emerald_block = (t) => { gemBlock(t, [42, 204, 90], 0x600d); t.metal = 0.2; t.rough = 0.14; t.sss = 0.5; };
-RECIPES.lapis_block = (t) => { clumps(t, [30, 67, 140], [58, 106, 190], 3, 0x600e); t.metal = 0.15; t.rough = 0.4; };
+RECIPES.diamond_block = (t) => { gemBlock(t, [98, 219, 214], 0x600c); t.metal = 0.9; t.rough = 0.18; t.sss = 0.5; };
+RECIPES.emerald_block = (t) => { gemBlock(t, [42, 204, 90], 0x600d); t.metal = 0.9; t.rough = 0.22; t.sss = 0.5; };
+RECIPES.lapis_block = (t) => { clumps(t, [30, 67, 140], [58, 106, 190], 3, 0x600e); t.metal = 0.9; t.rough = 0.3; };
 RECIPES.redstone_block = (t) => { clumps(t, [140, 20, 12], [190, 36, 26], 2.4, 0x600f); t.emit = 0.18; t.rough = 0.6; };
 RECIPES.obsidian = (t) => {
   clumps(t, [16, 12, 24], [30, 22, 44], 3, 0x6010, 0.2);
@@ -724,7 +771,7 @@ RECIPES.cactus_side = (t) => {
 RECIPES.pumpkin_top = (t) => { speckle(t, [196, 124, 26], 0.1, 0x8005, 0.12); };
 RECIPES.pumpkin_side = (t) => {
   speckle(t, [199, 122, 24], 0.07, 0x8006, 0.08);
-  for (let x = 0; x < G; x++) if (x % 5 === 0) for (let y = 0; y < G; y++) { t.shade(x, y, 0.78); t.h[y * G + x] = 0.3; }
+  for (let x = 0; x < G; x++) if (x % 4 === 0) for (let y = 0; y < G; y++) { t.shade(x, y, 0.78); t.h[y * G + x] = 0.3; }
 };
 RECIPES.pumpkin_face = (t) => {
   RECIPES.pumpkin_side(t);
@@ -744,12 +791,12 @@ RECIPES.pumpkin_face_lit = (t) => {
 RECIPES.melon_top = (t) => { clumps(t, [110, 148, 40], [86, 122, 30], 3, 0x8007); };
 RECIPES.melon_side = (t) => {
   clumps(t, [88, 128, 32], [62, 100, 24], 3, 0x8008);
-  for (let x = 0; x < G; x++) if ((x + 2) % 5 === 0) for (let y = 0; y < G; y++) t.shade(x, y, 1.22);
+  for (let x = 0; x < G; x++) if ((x + 2) % 4 === 0) for (let y = 0; y < G; y++) t.shade(x, y, 1.22);
 };
 RECIPES.hay_top = (t) => { speckle(t, [166, 140, 34], 0.14, 0x8009, 0.1); };
 RECIPES.hay_side = (t) => {
   speckle(t, [176, 148, 36], 0.12, 0x800a, 0.1);
-  for (let y = 0; y < G; y++) if (y % 7 === 0) for (let x = 0; x < G; x++) t.shade(x, y, 0.66);
+  for (let y = 0; y < G; y++) if (y % 8 === 0) for (let x = 0; x < G; x++) t.shade(x, y, 0.66);
   for (let y = 0; y < G; y++) for (let x = 0; x < G; x++) if (n1(x, y, 0x800b) > 0.82) t.shade(x, y, 1.2);
 };
 RECIPES.bricks = (t) => { bricks(t, [150, 97, 83], [166, 152, 144], 0x800c); t.rough = 0.92; t.bevel = 0.45; };
@@ -808,7 +855,7 @@ RECIPES.sugar_cane = (t) => {
     for (let y = 0; y < G; y++) {
       const edge = x === 5 || x === 10;
       const seg = y % 5 === 0;
-      const l = clamp01((edge ? 0.62 : 0.86) * (seg ? 0.8 : 1) + (n1(x, y, 0xa004) - 0.5) * 0.14);
+      const l = clamp01((edge ? 0.78 : 0.97) * (seg ? 0.84 : 1) + (n1(x, y, 0xa004) - 0.5) * 0.12);
       t.set(x, y, l, l, l, 1, 0.6);
     }
   }
@@ -845,7 +892,7 @@ for (let s = 0; s < 10; s++) {
     /* Cracks radiate from the centre; each stage strictly contains the last,
      * so the overlay reads as damage accumulating rather than changing. */
     const arms = 5;
-    const reach = 1 + (s / 9) * 7.5;
+    const reach = 1 + Math.round((s / 9) * 8);
     for (let a = 0; a < arms; a++) {
       const ang = (a / arms) * Math.PI * 2 + n2(a, 0, 0xc001) * 0.9;
       let x = 8, y = 8;
@@ -854,9 +901,13 @@ for (let s = 0; s < 10; s++) {
         y += Math.sin(ang) + (n2(a, k, 0xc003) - 0.5) * 0.9;
         const xi = Math.round(x), yi = Math.round(y);
         if (xi < 0 || yi < 0 || xi >= G || yi >= G) break;
-        t.set(xi, yi, 0, 0, 0, 0.72, 0.3);
-        if (k > reach * 0.4 && n2(a, k, 0xc004) > 0.55) {
-          t.set(xi + 1, yi, 0, 0, 0, 0.45, 0.35);
+        t.set(xi, yi, 0, 0, 0, 0.78, 0.3);
+        /* Splinters off the main crack. The test is on `k` alone, never on
+         * `reach`: anything that depends on the stage would let a splinter
+         * drawn at stage 4 disappear at stage 5, and the overlay has to grow
+         * monotonically or the block looks like it is healing. */
+        if (k > 1 && n2(a, k, 0xc004) > 0.55) {
+          t.set(xi + 1, yi, 0, 0, 0, 0.5, 0.35);
         }
       }
     }
@@ -1038,10 +1089,4 @@ export function bakeAtlas(size = TEX_SIZE) {
   let r = it.next();
   while (!r.done) r = it.next();
   return r.value;
-}
-
-/* Which registry names have no recipe — used by the tests so a missing
- * texture is a failing assertion and not a magenta square nobody notices. */
-export function missingRecipes() {
-  return TEXTURE_KEYS.filter((k) => !RECIPES[k]);
 }

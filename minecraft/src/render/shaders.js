@@ -605,7 +605,15 @@ void main() {
   vec4 alb = textureGrad(uAtlas, vec3(uv, vLayer), ddx, ddy);
   if (alb.a < uAlphaTest) discard;
 
-  vec3 albedo = toLinear(alb.rgb) * vTintAO.rgb;
+  /*
+   * The biome tint multiplies in sRGB and the product is linearised, which is
+   * the order the original works in: its tint is an sRGB colour applied to an
+   * sRGB texture, and the hardware converts what comes out. Linearising first
+   * and multiplying after applies the gamma curve to the tint as well and
+   * costs foliage most of its brightness — a forest canopy comes out nearly
+   * black, which is exactly how this was found.
+   */
+  vec3 albedo = toLinear(alb.rgb * vTintAO.rgb);
 
   /* The break overlay. The renderer draws the selected block a second time
    * with uBreakStage set to the crack layer, so this pass has nothing to
