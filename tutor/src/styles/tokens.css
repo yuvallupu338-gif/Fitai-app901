@@ -1,0 +1,59 @@
+/* tokens.css — the tutor's own palette.
+ *
+ * FitAI is amber on navy. This app sits on the same origin and must not be
+ * mistaken for it at a glance, so it takes a different light: a slate-ink
+ * ground with violet as the working accent and mint reserved for one thing
+ * only — an answer that was right. Colour carries meaning here rather than
+ * decoration, because the whole app is feedback on what you just did.
+ */
+
+:root {
+  /* surfaces */
+  --ink: #0F1320;
+  --card: #192031;
+  --card-2: #212A3F;
+  --card-3: #28324B;
+  --line: #303C58;
+  --line-soft: #26314A;
+
+  /* type colours */
+  --chalk: #ECF1FA;
+  --dim: #9AA8C6;
+  /* 4.6:1 on --card, which is the darkest surface body text ever lands on. */
+  --dimmer: #8494B4;
+
+  /* accents */
+  --violet: #A99BFF;
+  --violet-2: #7C6BF0;
+  --violet-deep: #3A2F7A;
+  --violet-wash: rgba(169, 155, 255, .12);
+  --violet-grad: linear-gradient(135deg, var(--violet), var(--violet-2));
+
+  /* mint means correct; rose means not yet; amber means partly */
+  --mint: #5EEAD4;
+  --mint-deep: #17564F;
+  --mint-wash: rgba(94, 234, 212, .10);
+  --amber: #FBBF24;
+  --amber-deep: #6B4B0C;
+  --amber-wash: rgba(251, 191, 36, .11);
+  --rose: #FB7185;
+  --rose-deep: #6E2430;
+  --rose-wash: rgba(251, 113, 133, .11);
+
+  /* type */
+  --display: "Secular One", system-ui, sans-serif;
+  --body: "Assistant", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, monospace;
+
+  /* geometry */
+  --r: 18px;
+  --r-sm: 12px;
+  --r-pill: 999px;
+  --wrap: 720px;
+  --gap: 10px;
+
+  /* motion */
+  --ease: cubic-bezier(.2, .8, .3, 1);
+  --fast: .18s;
+  --mid: .3s;
+}

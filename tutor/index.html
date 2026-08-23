@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0F1320">
+<meta name="description" content="מורה אישי שבונה לך קורס ומלמד אותך צעד אחד בכל פעם — הסבר, דוגמה, תרגיל ומשוב.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="מורה">
+<title>מורה · שיעורים אישיים</title>
+
+<!-- Three apps share this origin and therefore share one localStorage jar, and
+     this one keeps a vendor API key in its share of it. script-src is 'self'
+     with no 'unsafe-inline': there are no generated event handlers, no eval and
+     no inline style attributes anywhere, so markup that reaches the DOM is
+     markup rather than code. connect-src names the two model vendors this app
+     actually calls and nothing else, so a scripting bug could not beacon the
+     key out to a third host. frame-ancestors is omitted on purpose — a meta tag
+     ignores it, and writing it would only look like clickjacking was handled. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://api.anthropic.com https://api.deepseek.com; media-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+
+<!-- The three faces are generated once at the repo root and shared, rather than
+     a second 193 KB of the same base64 sitting in this folder. -->
+<link rel="stylesheet" href="../src/styles/fonts.css">
+<link rel="stylesheet" href="src/styles/tokens.css">
+<link rel="stylesheet" href="src/styles/base.css">
+<link rel="stylesheet" href="src/styles/components.css">
+
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230F1320'/><path d='M8 11.5 16 8l8 3.5-8 3.5-8-3.5Z' fill='%23A99BFF'/><path d='M11 14v5c0 1.4 2.2 2.5 5 2.5s5-1.1 5-2.5v-5' stroke='%235EEAD4' stroke-width='2' fill='none' stroke-linecap='round'/><path d='M24 11.5V18' stroke='%23A99BFF' stroke-width='2' fill='none' stroke-linecap='round'/></svg>">
+</head>
+<body>
+
+<div id="bar"></div>
+<div class="wrap" id="app">
+  <noscript>
+    <p class="noscript-note">
+      האפליקציה בונה את השיעורים בזמן אמת ולכן דורשת JavaScript.
+    </p>
+  </noscript>
+</div>
+
+<script type="module" src="src/app.js"></script>
+</body>
+</html>

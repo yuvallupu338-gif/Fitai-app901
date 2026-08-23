@@ -64,8 +64,27 @@ no libraries and no media files, same as everything else here. It is served at
 any of FitAI's storage. See [`backrooms/README.md`](backrooms/README.md).
 
 Its *code* does not, which is not the same as saying it cannot — see
-[Security](#security) below. All three apps here share one browser origin, and
+[Security](#security) below. All four apps here share one browser origin, and
 localStorage is scoped per origin, not per path.
+
+### Also in this repo: `tutor/`
+
+`tutor/` teaches you something else. You type a topic, it asks two or three
+questions to find out where you already are, builds a short course, and then
+teaches one step at a time: an explanation, one example, one exercise, and
+feedback that says *why* before it says whether. Miss the same idea twice and it
+re-explains from a different angle and hands you an easier exercise; get three
+right in a row and it offers to skip ahead. Everything you answer comes back on
+a widening schedule — 1, 3, 7, 21, 60 days — from a review screen that makes no
+network calls at all.
+
+The lessons are written on demand by the same two vendors this app already
+talks to, with your key, straight from the browser. The method is not advice in
+a prompt: a lesson step is a schema that *requires* an explanation, an example
+and an exercise, and `tutor/src/ai/normalize.js` drops any step that arrives
+without all three. It is served at `/tutor/`, keeps its own storage under
+`tutor.*`, and can borrow FitAI's stored key only when you click the button that
+offers it. See [`tutor/README.md`](tutor/README.md).
 
 ## Rest days and declared injuries
 
@@ -117,21 +136,30 @@ check.
 
 ## Security
 
-The three apps in this repo are served from one GitHub Pages origin —
-`/` , `/app/` and `/backrooms/` — and a browser origin is the security boundary,
-not a directory. They share one localStorage jar, and this app's share of it
-holds the vendor API keys under `fitai.key.*`. A scripting bug in any one of the
-three could read the other two's data, so hardening one of them alone would have
+The four apps in this repo are served from one GitHub Pages origin —
+`/` , `/app/`, `/backrooms/` and `/tutor/` — and a browser origin is the security
+boundary, not a directory. They share one localStorage jar, and it holds vendor
+API keys under `fitai.key.*` and `tutor.key.*`. A scripting bug in any one of the
+four could read the others' data, so hardening one of them alone would have
 been theatre.
 
-All three now carry a Content-Security-Policy with **`script-src 'self'` and no
+All four now carry a Content-Security-Policy with **`script-src 'self'` and no
 `'unsafe-inline'`**, which is the directive that decides whether HTML that
-reaches the DOM is markup or code. This app and the game needed nothing but the
-policy — no generated event handlers, no `eval`, and exactly one inline `style`
-attribute each (in their `<noscript>` blocks, now a CSS class), so both also run
-`style-src 'self'` with no inline styles at all. `connect-src` names the two
-vendors this app actually calls and nothing else; the game's is `'none'`.
+reaches the DOM is markup or code. This app, the game and the tutor needed
+nothing but the policy — no generated event handlers, no `eval`, and exactly one
+inline `style` attribute each (in their `<noscript>` blocks, now a CSS class), so
+all three also run `style-src 'self'` with no inline styles at all. `connect-src`
+names the two vendors this app actually calls and nothing else; the game's is
+`'none'`; the tutor's names the same two vendors.
 `app/` needed a larger change and has [its own account](app/README.md#security).
+
+The tutor is the one that renders several thousand words of model-written text
+per session, so it goes further in two ways worth naming: it has no `innerHTML`
+anywhere — its copy of the DOM helper has the `html:` attribute removed, and its
+markup renderer builds elements and sets `textContent` — and it strips
+bidirectional overrides from everything a model returns, because in a
+right-to-left page `U+202E` can display a line in an order it was not written
+in. See [`tutor/README.md`](tutor/README.md#security).
 
 The single-file builds in `dist/` inline their script and stylesheet, so they
 cannot use `'self'` and must not use `'unsafe-inline'`. `tools/build-single.js`
@@ -142,10 +170,10 @@ which also works from `file://`, where `'self'` means nothing.
 node tools/csp-check.mjs
 ```
 
-drives all three pages, requires each to raise no violations of its own, and
+drives all four pages, requires each to raise no violations of its own, and
 then tries to execute code the way an injection would — an inline handler, a
 `javascript:` URL, `eval`, and a remote script — and requires all four to fail.
-Currently 24 of 24.
+Currently 32 of 32.
 
 Two things this deliberately does not claim:
 
@@ -153,7 +181,7 @@ Two things this deliberately does not claim:
   tag and needs a real response header, which GitHub Pages cannot set. Writing
   it in anyway would only look like clickjacking was handled.
 - **The keys are still on a shared origin.** The policies make it much harder to
-  get script running on any of the three, but the honest fix for billable
+  get script running on any of the four, but the honest fix for billable
   credentials sitting beside a game is a separate origin. Until then, an XSS
   anywhere here is a key-disclosure bug and should be treated at that severity.
 
@@ -307,7 +335,10 @@ tools/
   validate.js       cross-checks the data and engine layers
   vision-audit.mjs  proves a photo scan cannot break the engine's rules
   ai-audit.mjs      provider request shapes, and that a filled form stays legal
+  tutor-audit.mjs   proves a generated lesson cannot break the tutor's promises
   smoke.mjs         drives the real app in Chromium
+  tutor-smoke.mjs   drives the tutor in Chromium, with the vendor stubbed
+  csp-check.mjs     all four pages, against their own policy
   build-single.js   bundles everything into dist/fitai.html
   fetch-fonts.js    regenerates the embedded font subsets
 docs/
@@ -320,8 +351,10 @@ docs/
 node tools/validate.js                                  # data + engine contracts
 node tools/vision-audit.mjs                             # photo-scan containment
 node tools/ai-audit.mjs                                 # providers + intake containment
+node tools/tutor-audit.mjs                              # tutor containment
 node tools/build-single.js                              # single-file bundle
 NODE_PATH=/opt/node22/lib/node_modules node tools/smoke.mjs --shots
+NODE_PATH=/opt/node22/lib/node_modules node tools/tutor-smoke.mjs
 ```
 
 `validate.js` verifies exercise ids, equipment tokens, injury tags and warm-up
@@ -353,6 +386,19 @@ vendor's shape, that malformed tool arguments are caught rather than read as an
 empty answer, that a text-only provider can never be selected into a job that
 needs eyes, and that a hostile intake patch still yields a program with no
 equipment the user lacks and nothing contraindicated for a declared injury.
+
+`tutor-audit.mjs` covers the app in `tutor/`, where every screen is built out of
+text a model wrote seconds earlier. It drives the containment layer with the
+malformations that actually happen — a lesson step with no exercise, a multiple
+choice whose right answer is not among its choices, a verdict with no reason, a
+bidirectional override inside a sentence — and asserts the app's promises to the
+learner survive all of them. Its checks were each watched fail on a deliberate
+mutation of the rule they cover.
+
+`tutor-smoke.mjs` drives that app in Chromium twice over: once on its
+hand-written demo course with no API key at all, and once on a generated course
+with the vendor stubbed at the network layer, so the real request building and
+the real screens are exercised without spending anything.
 
 `smoke.mjs` walks the intake wizard in a real browser, then checks that the plan
 renders, that every exercise card carries a YouTube link pointing at the right

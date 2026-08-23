@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 /*
- * csp-check.mjs — the three pages on this origin, checked against their own
+ * csp-check.mjs — the four pages on this origin, checked against their own
  * Content-Security-Policy.
  *
  * localStorage is per-origin, not per-path. GitHub Pages serves the plan app at
- * /, this repo's larger FitAI at /app/ and the game at /backrooms/, and they
- * share one storage jar — which holds, among other things, the vendor API keys
- * this app keeps under `fitai.key.*`. A policy on one page secures nothing
- * while a neighbour has none, so all three are checked together.
+ * /, this repo's larger FitAI at /app/, the game at /backrooms/ and the tutor
+ * at /tutor/, and they share one storage jar — which holds, among other things,
+ * the vendor API keys the apps keep under `fitai.key.*` and `tutor.key.*`. A
+ * policy on one page secures nothing while a neighbour has none, so all four
+ * are checked together.
  *
  * For each page: drive it, collect every securitypolicyviolation the browser
  * raises, and then try to run code the way an injection would — an inline
@@ -46,6 +47,21 @@ const PAGES = [
       const start = page.locator('button', { hasText: /התחל|Start|שחק/ }).first();
       if (await start.count()) await start.click().catch(() => {});
       await page.waitForTimeout(2500);
+    } },
+  { name: 'tutor      /tutor/',     url: `${BASE}/tutor/index.html`,
+    drive: async page => {                       // into the demo course and a lesson
+      await page.waitForTimeout(900);
+      const demo = page.locator('button', { hasText: 'קורס הדגמה' }).first();
+      if (await demo.count()) await demo.click().catch(() => {});
+      await page.waitForTimeout(500);
+      const begin = page.locator('button.primary, button.btn.primary').first();
+      if (await begin.count()) await begin.click().catch(() => {});
+      await page.waitForTimeout(500);
+      for (let i = 0; i < 2; i += 1) {
+        const on = page.locator('.dock button').last();
+        if (await on.count()) await on.click().catch(() => {});
+        await page.waitForTimeout(350);
+      }
     } },
 ];
 
@@ -126,5 +142,5 @@ for (const p of PAGES) {
 }
 
 await browser.close();
-console.log(failures ? `\n✗ ${failures} check(s) failed` : '\n✓ all three pages carry a policy and none of them will run injected code');
+console.log(failures ? `\n✗ ${failures} check(s) failed` : '\n✓ all four pages carry a policy and none of them will run injected code');
 process.exit(failures ? 1 : 0);

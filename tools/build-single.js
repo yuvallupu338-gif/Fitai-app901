@@ -83,6 +83,29 @@ function reject(src, k) {
   if (/\bimport\.meta\b/.test(src)) throw new Error(`${k}: import.meta is not supported`);
 }
 
+/*
+ * `import { a, b as c }` -> `const { a, b: c }`.
+ *
+ * An import list and a destructuring pattern rename with different keywords:
+ * `as` in one, a colon in the other. Copying the list across verbatim, which is
+ * what this did until the tutor imported `{ steps as stepBar }`, produces
+ * `const { steps as stepBar } = …` — a syntax error that appears only in the
+ * single-file build, only at runtime, and reads as "Unexpected identifier 'as'"
+ * with no file or line to go on.
+ */
+function destructure(named) {
+  return named
+    .replace(/\s+/g, ' ')
+    .split(',')
+    .map((piece) => piece.trim())
+    .filter(Boolean)
+    .map((piece) => {
+      const as = /^([\w$]+)\s+as\s+([\w$]+)$/.exec(piece);
+      return as ? `${as[1]}: ${as[2]}` : piece;
+    })
+    .join(', ');
+}
+
 function transform(k, mod) {
   let out = mod.src;
 
@@ -91,7 +114,7 @@ function transform(k, mod) {
     const target = key(resolve(dirname(mod.abs), d.spec));
     const line = d.ns
       ? `const ${d.ns} = __m[${JSON.stringify(target)}];`
-      : `const { ${d.named.replace(/\s+/g, ' ').trim()} } = __m[${JSON.stringify(target)}];`;
+      : `const { ${destructure(d.named)} } = __m[${JSON.stringify(target)}];`;
     out = out.replace(d.raw, line);
   }
 
