@@ -654,8 +654,26 @@ void main() {
   vec3 L = normalize(uSunDir);
   vec3 M = normalize(uMoonDir);
 
-  float ndl = max(dot(N, L), 0.0);
-  float ndm = max(dot(N, M), 0.0);
+  /*
+   * Wrapped diffuse, and it is not a cheat.
+   *
+   * This world is made entirely of axis-aligned faces. At noon the sun is very
+   * nearly straight down, so every vertical face sits at ninety degrees to it
+   * and a plain Lambert term hands it exactly nothing — every wall in the
+   * world goes black at midday while the ground above it is at full
+   * brightness. Minecraft never has that problem because it does not use a
+   * directional light at all: it shades by face, top 1.0, sides 0.8 and 0.6,
+   * bottom 0.5, and nothing is ever unlit.
+   *
+   * Wrapping keeps the physics and borrows the outcome. The terminator
+   * softens over a band instead of falling off a cliff, a perpendicular face
+   * keeps roughly a quarter of the light, and the direction the sun is coming
+   * from still reads across the frame — which is the whole reason for having a
+   * directional light in a game that did not have one.
+   */
+  const float WRAP = 0.45;
+  float ndl = max((dot(N, L) + WRAP) / (1.0 + WRAP), 0.0);
+  float ndm = max((dot(N, M) + WRAP) / (1.0 + WRAP), 0.0);
 
   /*
    * The sky gate. pow(sky, 1.4) is section 15's falloff; the smoothstep on top
@@ -676,7 +694,9 @@ void main() {
   float upness = N.y * 0.5 + 0.5;
   vec3 bounce  = uFogColor * 0.55 + uSkyHorizon * 0.25;
   vec3 hemi    = mix(bounce, uSkyTop, upness);
-  vec3 skyAmb  = pow(skyF, 2.0) * uAmbient * (0.30 + 1.15 * hemi);
+  /* pow(skyF, 2.0) darkens fast; 1.5 keeps a face that can see most of the sky
+   * looking like it can, which matters far more on side faces than on tops. */
+  vec3 skyAmb  = pow(skyF, 1.5) * uAmbient * (0.42 + 1.35 * hemi);
 
   vec3 blockAmb = pow(blkF, 1.6) * TORCH * 1.7 * torchFlicker(vWorld, uTime);
 
@@ -1264,13 +1284,21 @@ void main() {
   vec3 dir = normalize(vRay);
   /* Looking down or level: nothing to march. This early out is most of the
    * reason the pass is affordable at all. */
-  if (dir.y < 0.02 || uCamPos.y > CLOUD_BOTTOM) { oColor = vec4(0.0); return; }
+  if (dir.y < 0.035 || uCamPos.y > CLOUD_BOTTOM) { oColor = vec4(0.0); return; }
 
   float t0 = (CLOUD_BOTTOM - uCamPos.y) / dir.y;
   float t1 = (CLOUD_TOP    - uCamPos.y) / dir.y;
   if (t1 <= 0.0) { oColor = vec4(0.0); return; }
   t0 = max(t0, 0.0);
-  float span = min(t1 - t0, 1400.0);
+  /*
+   * The span cap is a sampling constraint, not a distance one. Fourteen steps
+   * across it must not be coarser than the noise they are sampling: at the
+   * 0.0072 scale below, one feature is about 140 units, so a step over about
+   * 35 aliases the cloud into streaks drawn along the view ray. That is
+   * exactly what a 1400-unit cap produced near the horizon, where t1 - t0 runs
+   * away as dir.y goes to zero. Capping the span caps the step.
+   */
+  float span = min(t1 - t0, 480.0);
   if (span <= 0.0) { oColor = vec4(0.0); return; }
 
   const int STEPS = 14;
@@ -1308,8 +1336,9 @@ void main() {
   /* Fade out toward the horizon: the slab is flat and an infinite plane seen
    * edge-on turns into an opaque wall of cloud exactly where the sky should be
    * opening up. */
-  float alpha = (1.0 - trans) * smoothstep(0.02, 0.24, dir.y);
-  col *= smoothstep(0.02, 0.24, dir.y);
+  float horizon = smoothstep(0.035, 0.30, dir.y);
+  float alpha = (1.0 - trans) * horizon;
+  col *= horizon;
 
   oColor = vec4(col, clamp(alpha, 0.0, 1.0));
 }

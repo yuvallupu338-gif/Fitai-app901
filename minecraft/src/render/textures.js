@@ -27,6 +27,7 @@
 
 import { hash2 } from '../core/rng.js';
 import { allTextureNames } from '../world/blocks.js';
+import { SKIN_KEYS, bakeSkin, isSkinKey } from './skins.js';
 
 export const TEX_SIZE = 64;
 const G = 16;                        /* the logical grid — Minecraft's own */
@@ -961,6 +962,11 @@ export const TEXTURE_KEYS = (() => {
   const out = [];
   for (const n of allTextureNames()) { if (!seen.has(n)) { seen.add(n); out.push(n); } }
   for (const n of EXTRA) { if (!seen.has(n)) { seen.add(n); out.push(n); } }
+  /* The mob skins share the albedo array because the entity shader samples it
+   * by layer, exactly as the terrain does. They are painted at 64x64 — one
+   * pixel per skin texel — rather than at the four-times-logical size
+   * everything else uses; see skins.js for why. */
+  for (const n of SKIN_KEYS) { if (!seen.has(n)) { seen.add(n); out.push(n); } }
   return out;
 })();
 
@@ -1076,9 +1082,13 @@ export function* bakeAtlasStep(size = TEX_SIZE) {
     tile.fill(0.5, 0.5, 0.5);
     tile.metal = 0; tile.rough = 0.92; tile.emit = 0; tile.sss = 0;
     tile.grain = 0.06; tile.bevel = 0;
-    const recipe = RECIPES[key] || MISSING;
-    recipe(tile);
-    upscale(tile, size, albedo, normal, mer, i * bytes);
+    if (isSkinKey(key)) {
+      bakeSkin(key, size, albedo, normal, mer, i * bytes);
+    } else {
+      const recipe = RECIPES[key] || MISSING;
+      recipe(tile);
+      upscale(tile, size, albedo, normal, mer, i * bytes);
+    }
     yield { done: false, progress: (i + 1) / layers, key, index: i, total: layers };
   }
   return { albedo, normal, mer, layers, keys: TEXTURE_KEYS, size };
@@ -1089,4 +1099,10 @@ export function bakeAtlas(size = TEX_SIZE) {
   let r = it.next();
   while (!r.done) r = it.next();
   return r.value;
+}
+
+/* Which registry names have no recipe — used by the tests, so a missing
+ * texture is a failing assertion rather than a magenta square nobody notices. */
+export function missingRecipes() {
+  return TEXTURE_KEYS.filter((k) => !RECIPES[k] && !isSkinKey(k));
 }

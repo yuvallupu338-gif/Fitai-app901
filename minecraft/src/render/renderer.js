@@ -39,7 +39,9 @@ import {
 import * as S from './shaders.js';
 import { bakeAtlasStep, TEX_SIZE, TEXTURE_KEYS, texLayer } from './textures.js';
 import { SECTION_H, SECTIONS } from '../world/chunk.js';
+import { buildMobMesh, boneMatrices, ENTITY_BYTES, MAX_BONES } from './entitymesh.js';
 import { blockDef } from '../world/blocks.js';
+import { blockOf as itemBlock } from '../game/items.js';
 import {
   mat4, identity, perspective, ortho, multiply, invert, lookAt, viewFromEuler,
   frustumFromMatrix, aabbInFrustum, DEG,
@@ -91,8 +93,8 @@ export class Renderer {
     this.tmpB = mat4();
     this.sub = mat4();
     this.camPos = new Float32Array(3);
-    this.bones = new Float32Array(16 * 24);
-    for (let i = 0; i < 24; i++) { this.bones[i * 16] = 1; this.bones[i * 16 + 5] = 1; this.bones[i * 16 + 10] = 1; this.bones[i * 16 + 15] = 1; }
+    this.bones = new Float32Array(16 * MAX_BONES);
+    for (let i = 0; i < MAX_BONES; i++) { this.bones[i * 16] = 1; this.bones[i * 16 + 5] = 1; this.bones[i * 16 + 10] = 1; this.bones[i * 16 + 15] = 1; }
 
     this.shadow = null;
     this.shadowSize = 0;
@@ -111,6 +113,8 @@ export class Renderer {
     this.breakKey = '';
     this.particleVAO = null;
     this.cornerVBO = null;
+    this.mobVAOs = new Map();
+    this.itemCubes = new Map();
 
     const gl = this.gl;
     gl.enable(gl.DEPTH_TEST);
@@ -818,6 +822,20 @@ export class Renderer {
 
   /* --------------------------------------------------- entities --- */
 
+  /*
+   * A mob's geometry is the same for every individual of its kind, so one VAO
+   * per kind is built the first time one is seen and every pig after that is a
+   * matrix palette and a draw call.
+   */
+  mobVAO(kind) {
+    let v = this.mobVAOs.get(kind);
+    if (v !== undefined) return v;
+    const mesh = buildMobMesh(kind);
+    v = mesh ? { ...makeEntityVAO(this.gl, mesh), mesh } : null;
+    this.mobVAOs.set(kind, v);
+    return v;
+  }
+
   drawEntities(world, env, ui, shadowsOn) {
     const p = this.programs.entity;
     if (!p) return;
@@ -852,20 +870,62 @@ export class Renderer {
     } else this.u1f(p, 'uShadowTexel', 0);
 
     const bonesLoc = p.u.uBones;
-    for (const e of mobs.concat(items)) {
-      if (!e.mesh || !e.mesh.vao) continue;
-      identity(this.model);
-      this.model[12] = e.pos.x; this.model[13] = e.pos.y; this.model[14] = e.pos.z;
+    for (const e of mobs) {
+      const v = this.mobVAO(e.kind);
+      if (!v) continue;
+      /* The model is placed and turned here; the bones only ever do local limb
+       * rotations, so a walk cycle is the same eight matrices whichever way
+       * the mob happens to be facing. */
+      yawTranslate(this.model, e.pos.x, e.pos.y, e.pos.z, e.yaw);
       this.umat(p, 'uModel', this.model);
       const lt = world.getLight(Math.floor(e.pos.x), Math.floor(e.pos.y) + 1, Math.floor(e.pos.z));
       this.u2f(p, 'uLightUV', lt.sky / 15, lt.block / 15);
-      this.u4f(p, 'uTint', 1, 1, 1, 1);
-      if (bonesLoc) gl.uniformMatrix4fv(bonesLoc, false, e.bones || this.bones);
-      gl.bindVertexArray(e.mesh.vao);
-      gl.drawElements(gl.TRIANGLES, e.mesh.count, e.mesh.type, 0);
+      /* A mob flashes red for the fraction of a second after it is hit, which
+       * is the only feedback that a swing connected. */
+      const hurt = e.hurtTime > 0 ? Math.min(1, e.hurtTime * 2.5) : 0;
+      this.u4f(p, 'uTint', 1, 0.32, 0.28, hurt * 0.7);
+      if (bonesLoc) gl.uniformMatrix4fv(bonesLoc, false, boneMatrices(e, v.mesh, this.bones));
+      gl.bindVertexArray(v.vao);
+      gl.drawElements(gl.TRIANGLES, v.count, gl.UNSIGNED_SHORT, 0);
       this.stats.draws++;
     }
+
+    /* Dropped items: a small cube of the block's own texture, bobbing and
+     * turning, drawn with the terrain program because that is what it is. */
+    if (items.length) this.drawDroppedItems(items, world, env, shadowsOn);
     gl.bindVertexArray(null);
+  }
+
+  drawDroppedItems(items, world, env, shadowsOn) {
+    const gl = this.gl;
+    const p = this.programs.chunk;
+    if (!p) return;
+    this.use(p);
+    this.terrainUniforms(p, env, env.underwater ? 1 : 0, shadowsOn);
+    this.u1f(p, 'uAlphaTest', 0.3);
+    this.u1f(p, 'uBreakStage', -1);
+    const loc = p.u.uSectionOrigin;
+    gl.disable(gl.CULL_FACE);
+    for (const it of items) {
+      const id = it.blockId || (it.item && blockOfItem(it.item)) || 0;
+      if (!id) continue;
+      const v = this.itemCube(id);
+      if (!v) continue;
+      const bob = Math.sin((this.time + (it.spin || 0)) * 2.2) * 0.06;
+      if (loc) gl.uniform3f(loc, it.pos.x - 0.125, it.pos.y + 0.06 + bob, it.pos.z - 0.125);
+      gl.bindVertexArray(v.vao);
+      gl.drawElements(gl.TRIANGLES, v.count, v.type, 0);
+      this.stats.draws++;
+    }
+    gl.enable(gl.CULL_FACE);
+  }
+
+  itemCube(id) {
+    let v = this.itemCubes.get(id);
+    if (v !== undefined) return v;
+    v = buildBlockVAO(this.gl, id, 0.25);
+    this.itemCubes.set(id, v);
+    return v;
   }
 
   drawParticles(system, env, eye) {
@@ -1157,6 +1217,40 @@ export class Renderer {
   }
 }
 
+/* Translate and turn, without composing two matrices to do it. */
+function yawTranslate(m, x, y, z, yaw) {
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  m[0] = c; m[1] = 0; m[2] = -s; m[3] = 0;
+  m[4] = 0; m[5] = 1; m[6] = 0; m[7] = 0;
+  m[8] = s; m[9] = 0; m[10] = c; m[11] = 0;
+  m[12] = x; m[13] = y; m[14] = z; m[15] = 1;
+}
+
+/* The entity vertex: position, normal, uv, part index, atlas layer. */
+function makeEntityVAO(gl, mesh) {
+  const vao = gl.createVertexArray();
+  gl.bindVertexArray(vao);
+  const vbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, mesh.vertices, gl.STATIC_DRAW);
+  const layout = [[0, 3, 0], [1, 3, 12], [2, 2, 24], [3, 1, 32], [4, 1, 36]];
+  for (const [loc, size, off] of layout) {
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, size, gl.FLOAT, false, ENTITY_BYTES, off);
+  }
+  const ibo = gl.createBuffer();
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
+  gl.bindVertexArray(null);
+  gl.bindBuffer(gl.ARRAY_BUFFER, null);
+  return { vao, vbo, ibo, count: mesh.count };
+}
+
+/* An item entity carries an item id; the cube it is drawn as needs a block. */
+function blockOfItem(itemId) {
+  try { return itemBlock(itemId); } catch { return 0; }
+}
+
 function byNear(a, b) { return a.dist - b.dist; }
 function byFar(a, b) { return b.dist - a.dist; }
 
@@ -1200,7 +1294,7 @@ const FACE_CORNERS = [
   [[1, 0, 0], [0, 0, 0], [0, 1, 0], [1, 1, 0]],
 ];
 
-function buildBlockVAO(gl, id) {
+function buildBlockVAO(gl, id, scale = 1) {
   const def = blockDef(id);
   if (!def || def.render === 'none') return null;
   const V = 20;
@@ -1225,7 +1319,7 @@ function buildBlockVAO(gl, id) {
     for (let k = 0; k < 4; k++) {
       const c = FACE_CORNERS[f][k];
       const o = v * V, h = o >> 1;
-      u16[h] = c[0] * 256; u16[h + 1] = c[1] * 256; u16[h + 2] = c[2] * 256;
+      u16[h] = c[0] * 256 * scale; u16[h + 1] = c[1] * 256 * scale; u16[h + 2] = c[2] * 256 * scale;
       u16[h + 3] = layer;
       u8[o + 8] = c[uvAxis[0]] * 16;
       u8[o + 9] = c[uvAxis[1]] * 16;

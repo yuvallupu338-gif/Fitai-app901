@@ -60,6 +60,9 @@ await page.evaluate(([dist, scale, o]) => {
   g.settings.renderScale = scale;
   for (const k of o) g.settings[k] = false;
 }, [num('dist', 6), num('scale', 0.75), off]);
+if (process.argv.includes('--shadows')) {
+  await page.evaluate((n) => { window.cubecraft.settings.shadows = n; }, num('shadows', 2));
+}
 
 await page.evaluate(([seed, mode]) => window.cubecraft.newWorld(seed, mode),
   [num('seed', 1337), arg('mode', 'creative')]);
