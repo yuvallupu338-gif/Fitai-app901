@@ -20,7 +20,7 @@
      the CSSOM (el.style.width = …), which CSP permits, and never through a
      style attribute, which it would not. frame-ancestors is omitted — it is
      ignored in a meta tag. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-KpPu3VVKEy++vYp9SCgH9cwfANTK8biI3XsOIH1VB/I='; style-src 'sha256-EgYEbYnUDFT0VOc796zd8rSFh/tvTA0LdaT4pLneybk='; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; media-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-KEiTFAqOPAKJUSqc3NIevGXqL4Jby6QpuvlMpoVZevc='; style-src 'sha256-EgYEbYnUDFT0VOc796zd8rSFh/tvTA0LdaT4pLneybk='; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; media-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%237b5b34'/><path d='M0 0h32v11H0z' fill='%235b8f3a'/><path d='M0 8h32v3H0z' fill='%234a7a2e'/><path d='M4 14h5v5H4zm10 3h5v5h-5zm9-6h5v5h-5z' fill='%23000' opacity='.16'/></svg>">
 <style>
 /*
@@ -8727,7 +8727,7 @@ const { bakeAtlasStep, TEX_SIZE, TEXTURE_KEYS, texLayer } = __m["minecraft/src/r
 const { SECTION_H, SECTIONS } = __m["minecraft/src/world/chunk.js"];
 const { buildMobMesh, boneMatrices, ENTITY_BYTES, MAX_BONES } = __m["minecraft/src/render/entitymesh.js"];
 const { blockDef } = __m["minecraft/src/world/blocks.js"];
-const { blockOf as itemBlock } = __m["minecraft/src/game/items.js"];
+const { blockOf: itemBlock } = __m["minecraft/src/game/items.js"];
 const { mat4, identity, perspective, ortho, multiply, invert, lookAt, viewFromEuler, frustumFromMatrix, aabbInFrustum, DEG, } = __m["minecraft/src/core/math.js"];
 
 const CASCADES = 3;

@@ -89,9 +89,17 @@ function transform(k, mod) {
   // imports -> registry destructuring
   for (const d of mod.deps) {
     const target = key(resolve(dirname(mod.abs), d.spec));
+    /* An import rename is `x as y`; a destructuring rename is `x: y`. The two
+     * mean the same thing and are spelled differently, and emitting the import
+     * spelling into a destructuring pattern is a syntax error that kills the
+     * whole bundle at parse time — every button dead, no console hint beyond
+     * "Unexpected identifier 'as'". */
+    const named = d.named
+      ? d.named.replace(/\s+/g, ' ').trim().replace(/\b([\w$]+)\s+as\s+([\w$]+)/g, '$1: $2')
+      : '';
     const line = d.ns
       ? `const ${d.ns} = __m[${JSON.stringify(target)}];`
-      : `const { ${d.named.replace(/\s+/g, ' ').trim()} } = __m[${JSON.stringify(target)}];`;
+      : `const { ${named} } = __m[${JSON.stringify(target)}];`;
     out = out.replace(d.raw, line);
   }
 
