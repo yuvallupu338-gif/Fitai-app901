@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0a0e14">
+<meta name="description" content="שכפול של מיינקראפט בדפדפן — עולם אינסופי, כרייה, בנייה ויצירה, עם מנוע גרפי מודרני: צללים, מים משקפים, זוהר ואטמוספירה.">
+<!-- Added to the home screen on iOS these give a real fullscreen shell, which
+     is the only way to lose Safari's bars on an iPhone: it has no Fullscreen
+     API. On Android they make the PWA-style launch behave the same way. -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Cubecraft">
+<title>Cubecraft · מיינקראפט בדפדפן</title>
+<!-- This game shares an origin with the FitAI apps, whose half of localStorage
+     holds vendor API keys, so it is only as safe as the weakest page here. It
+     draws everything itself and talks to nobody: script-src is 'self' with no
+     inline anything, and connect-src is 'none'. Dynamic layout is done through
+     the CSSOM (el.style.width = …), which CSP permits, and never through a
+     style attribute, which it would not. frame-ancestors is omitted — it is
+     ignored in a meta tag. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; media-src 'none'; frame-src 'none'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<link rel="stylesheet" href="src/styles/game.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%237b5b34'/><path d='M0 0h32v11H0z' fill='%235b8f3a'/><path d='M0 8h32v3H0z' fill='%234a7a2e'/><path d='M4 14h5v5H4zm10 3h5v5h-5zm9-6h5v5h-5z' fill='%23000' opacity='.16'/></svg>">
+</head>
+<body>
+
+<canvas id="view"></canvas>
+
+<div id="ui">
+
+  <!-- ============================================================ HUD -->
+  <div id="hud" hidden>
+    <div id="crosshair"></div>
+
+    <!-- Damage, drowning and low-health vignettes, all one element tinted
+         from script so there is only ever one full-screen compositing layer. -->
+    <div id="vignette"></div>
+    <div id="underwater-tint" hidden></div>
+
+    <div id="hud-top">
+      <div id="hotbar-label"></div>
+      <div id="toast" hidden></div>
+    </div>
+
+    <!-- F3. Deliberately a plain <pre>: it is a wall of numbers and a
+         monospace block is the only honest way to show one. -->
+    <pre id="debug" hidden></pre>
+
+    <div id="hud-bottom">
+      <div id="bars">
+        <div id="armour" class="icon-row" hidden></div>
+        <div id="hearts" class="icon-row"></div>
+        <div id="hunger" class="icon-row"></div>
+        <div id="bubbles" class="icon-row" hidden></div>
+      </div>
+      <div id="xp">
+        <div id="xp-fill"></div>
+        <span id="xp-level"></span>
+      </div>
+      <div id="hotbar"></div>
+    </div>
+  </div>
+
+  <!-- ================================================ touch controls -->
+  <!-- Every one of these maps to a key. On a phone there is no keyboard, so
+       without them the game is walk-and-look only: nothing to mine with, and
+       no way to place a block, which is the entire game. -->
+  <div id="touch" hidden>
+    <div id="stick"><i></i></div>
+    <button class="tbtn big" id="t-mine" data-action="mine">⛏</button>
+    <button class="tbtn big" id="t-place" data-action="place">▣</button>
+    <button class="tbtn" id="t-jump" data-key="Space" data-mode="hold">⭡</button>
+    <button class="tbtn small" id="t-sneak" data-key="ShiftLeft" data-mode="toggle">כפוף</button>
+    <button class="tbtn small" id="t-sprint" data-key="ControlLeft" data-mode="toggle">רץ</button>
+    <button class="tbtn small" id="t-inv" data-key="KeyE" data-mode="tap">תיק</button>
+    <button class="tbtn small" id="t-fly" data-key="KeyF" data-mode="tap">עף</button>
+    <button class="tbtn tiny" id="t-pause">❚❚</button>
+  </div>
+
+  <!-- Advisory, not a gate: pointer-events is off on the banner itself so it
+       can never swallow the touch a player is using to actually walk. -->
+  <div id="rotate" hidden>
+    <span>מומלץ לסובב לרוחב</span>
+    <button id="rotate-ok" type="button">הבנתי</button>
+  </div>
+
+  <!-- ======================================================== loading -->
+  <section id="screen-loading" class="screen" hidden>
+    <div class="loader">
+      <div class="eyebrow">בונה עולם</div>
+      <h2 id="load-title">יוצר שטח</h2>
+      <div id="load-bar"><i></i></div>
+      <p id="load-note">אופה טקסטורות…</p>
+    </div>
+  </section>
+
+  <!-- =========================================================== menu -->
+  <section id="screen-menu" class="screen">
+    <div class="menu-wrap">
+      <h1 class="title" id="game-title">CUBECRAFT</h1>
+      <p class="sub">
+        עולם אינסופי של קוביות שנבנה סביבך תוך כדי הליכה — לכרות, לבנות, לשרוד.
+        <b>אותו משחק, מנוע גרפי אחר</b>: שמש עם צללים אמיתיים, מים שמשקפים ושוברים
+        אור, טקסטורות עם עומק, ושמיים שמשתנים לאורך היום.
+      </p>
+      <div class="menu-buttons">
+        <button id="btn-continue" class="btn primary" hidden>המשך משחק</button>
+        <button id="btn-new" class="btn primary">עולם חדש</button>
+        <button id="btn-worlds" class="btn">העולמות שלי</button>
+        <button id="btn-settings" class="btn">הגדרות</button>
+      </div>
+      <div class="hint" id="menu-hint">
+        <b>WASD</b> תנועה · <b>עכבר</b> מבט · <b>לחיצה שמאלית</b> כרייה ·
+        <b>לחיצה ימנית</b> הנחה · <b>רווח</b> קפיצה · <b>Shift</b> כפיפה ·
+        <b>Ctrl</b> ריצה · <b>E</b> תיק · <b>1–9</b> בחירת פריט · <b>F3</b> מידע ·
+        <b>Esc</b> תפריט
+      </div>
+      <div class="credits" id="menu-credits"></div>
+    </div>
+  </section>
+
+  <!-- ========================================================= worlds -->
+  <section id="screen-worlds" class="screen" hidden>
+    <div class="panel">
+      <header class="panel-head">
+        <h2>העולמות שלי</h2>
+        <button id="btn-worlds-back" class="btn small">חזרה</button>
+      </header>
+      <div id="world-list"></div>
+      <footer class="panel-foot">
+        <button id="btn-worlds-new" class="btn primary small">עולם חדש</button>
+      </footer>
+    </div>
+  </section>
+
+  <!-- ====================================================== new world -->
+  <section id="screen-new" class="screen" hidden>
+    <div class="panel narrow">
+      <header class="panel-head">
+        <h2>עולם חדש</h2>
+        <button id="btn-new-back" class="btn small">חזרה</button>
+      </header>
+      <div class="settings">
+        <label class="row">
+          <span>שם העולם</span>
+          <input id="new-name" type="text" maxlength="32" autocomplete="off">
+        </label>
+        <label class="row">
+          <span>זרע (Seed)</span>
+          <input id="new-seed" type="text" maxlength="24" autocomplete="off" placeholder="ריק = אקראי">
+        </label>
+        <div class="row modes">
+          <span>מצב משחק</span>
+          <div class="segmented" id="new-mode">
+            <button type="button" class="seg on" data-mode="survival">הישרדות</button>
+            <button type="button" class="seg" data-mode="creative">יצירה</button>
+          </div>
+        </div>
+        <p class="note" id="new-mode-note">
+          בהישרדות יש חיים, רעב ומפלצות בלילה, וכרייה לוקחת זמן לפי הכלי שביד.
+        </p>
+        <div class="row buttons">
+          <button id="btn-create" class="btn primary">צור עולם</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================================================= settings -->
+  <section id="screen-settings" class="screen" hidden>
+    <div class="panel narrow">
+      <header class="panel-head">
+        <h2>הגדרות</h2>
+        <button id="btn-settings-back" class="btn small">חזרה</button>
+      </header>
+      <div class="settings">
+        <label class="row">
+          <span>מרחק ראייה</span>
+          <input id="set-dist" type="range" min="3" max="16" step="1">
+          <output id="out-dist"></output>
+        </label>
+        <label class="row">
+          <span>רזולוציית רינדור</span>
+          <input id="set-scale" type="range" min="0.4" max="1" step="0.05">
+          <output id="out-scale"></output>
+        </label>
+        <label class="row">
+          <span>שדה ראייה</span>
+          <input id="set-fov" type="range" min="50" max="110" step="1">
+          <output id="out-fov"></output>
+        </label>
+        <label class="row">
+          <span>רגישות עכבר</span>
+          <input id="set-sens" type="range" min="0.3" max="3" step="0.05">
+          <output id="out-sens"></output>
+        </label>
+        <label class="row">
+          <span>צללי שמש</span>
+          <select id="set-shadows">
+            <option value="0">כבויים</option>
+            <option value="1">נמוכים</option>
+            <option value="2">בינוניים</option>
+            <option value="3">גבוהים</option>
+          </select>
+        </label>
+        <label class="row check"><input id="set-ssao" type="checkbox"><span>הצללה סביבתית (SSAO)</span></label>
+        <label class="row check"><input id="set-bloom" type="checkbox"><span>זוהר (Bloom)</span></label>
+        <label class="row check"><input id="set-ssr" type="checkbox"><span>השתקפויות במים</span></label>
+        <label class="row check"><input id="set-godrays" type="checkbox"><span>קרני שמש</span></label>
+        <label class="row check"><input id="set-clouds" type="checkbox"><span>עננים נפחיים</span></label>
+        <label class="row check"><input id="set-smooth" type="checkbox"><span>תאורה רכה</span></label>
+        <label class="row check"><input id="set-fps" type="checkbox"><span>הצג FPS</span></label>
+        <label class="row check"><input id="set-invert" type="checkbox"><span>היפוך ציר Y</span></label>
+        <label class="row check"><input id="set-mute" type="checkbox"><span>השתקה</span></label>
+        <div class="row buttons">
+          <button id="btn-preset-low" class="btn small">איכות נמוכה</button>
+          <button id="btn-preset-high" class="btn small">איכות גבוהה</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========================================================== pause -->
+  <section id="screen-pause" class="screen" hidden>
+    <div class="menu-wrap small">
+      <div class="eyebrow" id="pause-where"></div>
+      <h2>המשחק מושהה</h2>
+      <div class="menu-buttons">
+        <button id="btn-resume" class="btn primary">חזרה למשחק</button>
+        <button id="btn-pause-settings" class="btn">הגדרות</button>
+        <button id="btn-save" class="btn">שמור</button>
+        <button id="btn-quit" class="btn">שמור וצא לתפריט</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ====================================================== inventory -->
+  <!-- One window serves the 2x2 inventory grid, the 3x3 crafting table and
+       the furnace; the layout classes decide which columns are shown, because
+       three near-identical windows would be three times the code and three
+       places for a drag-and-drop bug to hide. -->
+  <section id="screen-inventory" class="screen window" hidden>
+    <div class="inv-wrap">
+      <header class="inv-head">
+        <h2 id="inv-title">התיק</h2>
+        <button id="btn-inv-close" class="btn small">סגור</button>
+      </header>
+
+      <div class="inv-top">
+        <div class="inv-figure" id="inv-figure">
+          <canvas id="inv-portrait" width="128" height="256"></canvas>
+          <div class="inv-armour" id="inv-armour-slots"></div>
+        </div>
+
+        <div class="inv-craft" id="inv-craft">
+          <div class="craft-grid" id="craft-grid"></div>
+          <div class="craft-arrow">◀</div>
+          <div class="craft-out" id="craft-out"></div>
+        </div>
+
+        <div class="inv-furnace" id="inv-furnace" hidden>
+          <div class="furnace-in" id="furnace-in"></div>
+          <div class="furnace-flame"><i id="furnace-flame-fill"></i></div>
+          <div class="furnace-fuel" id="furnace-fuel"></div>
+          <div class="furnace-arrow"><i id="furnace-progress"></i></div>
+          <div class="furnace-out" id="furnace-out"></div>
+        </div>
+      </div>
+
+      <div class="inv-main" id="inv-main"></div>
+      <div class="inv-hotbar" id="inv-hotbar"></div>
+
+      <!-- The creative palette replaces the main grid in creative mode. -->
+      <div class="inv-creative" id="inv-creative" hidden>
+        <input id="creative-search" type="search" placeholder="חיפוש בלוק…" autocomplete="off">
+        <div id="creative-grid"></div>
+      </div>
+
+      <div class="inv-tip" id="inv-tip" hidden></div>
+    </div>
+    <!-- The stack under the cursor while dragging. Positioned from script. -->
+    <div id="cursor-stack" hidden></div>
+  </section>
+
+  <!-- ========================================================== death -->
+  <section id="screen-dead" class="screen" hidden>
+    <div class="menu-wrap small">
+      <h2 id="dead-title">מת</h2>
+      <p class="sub" id="dead-note"></p>
+      <div class="menu-buttons">
+        <button id="btn-respawn" class="btn primary">קם מחדש</button>
+        <button id="btn-dead-menu" class="btn">תפריט ראשי</button>
+      </div>
+    </div>
+  </section>
+
+  <div id="fade"></div>
+</div>
+
+<noscript>
+  <p class="noscript-note">
+    המשחק דורש JavaScript ו-WebGL2.
+  </p>
+</noscript>
+
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
