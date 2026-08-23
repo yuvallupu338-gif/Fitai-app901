@@ -203,20 +203,38 @@ vec3 atmosphere(vec3 dir, vec3 sunDir, vec3 skyTop, vec3 skyHorizon, float rain)
 }
 
 /*
- * The sun disc. Minecraft's sun is a square about 1.5 degrees across; a real
- * one is 0.53. This splits the difference — big enough to read at a glance,
- * round enough to belong to the sky above. Limb darkening is not decoration:
- * the rim of the photosphere is seen at a shallower angle through more of
- * itself, so it is dimmer and redder, and that gradient is most of what stops
- * a bright circle reading as a decal.
+ * The sun. Minecraft's sun is a SQUARE, and that is not negotiable — it has
+ * been a square since 2009 and it is one of the two or three shapes that make
+ * a screenshot read as Minecraft before anything else registers. "Better
+ * graphics" here means what a shader pack means: keep the square, and give it
+ * what the flat texture never had — a hot core, a soft warm halo for the bloom
+ * pass to pick up, and the vanilla behaviour of growing as it approaches the
+ * horizon.
+ *
+ * The square is built in the sun's own frame: project the view ray onto the
+ * two axes perpendicular to the sun direction and take the Chebyshev distance,
+ * which is to a square what the Euclidean distance is to a circle.
  */
 vec3 sunDisc(vec3 dir, vec3 sunDir, vec3 sunColor) {
-  float c = clamp(dot(dir, sunDir), -1.0, 1.0);
-  float d = smoothstep(0.99975, 0.99995, c);
-  float mu = sqrt(clamp(d, 0.0, 1.0));
-  vec3 limb = mix(vec3(0.72, 0.46, 0.30), vec3(1.0), mu);
-  float glow = pow(max(c, 0.0), 1200.0) * 0.55 + pow(max(c, 0.0), 48.0) * 0.045;
-  return sunColor * (d * 26.0 * limb + glow * 6.0);
+  float c = dot(dir, sunDir);
+  if (c < 0.95) {
+    /* Only the wide halo reaches out here. */
+    return sunColor * pow(max(c, 0.0), 48.0) * 0.30;
+  }
+  vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), sunDir) + vec3(1e-4, 0.0, 0.0));
+  vec3 up = cross(sunDir, right);
+  vec3 rel = dir / max(c, 1e-3) - sunDir;
+  vec2 uv = vec2(dot(rel, right), dot(rel, up));
+
+  /* Vanilla's sun swells near the horizon. */
+  float half_ = 0.028 * (1.0 + (1.0 - smoothstep(0.0, 0.35, abs(sunDir.y))) * 0.5);
+  float cheb = max(abs(uv.x), abs(uv.y));
+  float square = 1.0 - smoothstep(half_ * 0.92, half_, cheb);
+  /* The core brightens toward the centre so the square is not a flat decal. */
+  float core = 1.0 - smoothstep(0.0, half_, cheb) * 0.35;
+
+  float glow = pow(max(c, 0.0), 900.0) * 0.8 + pow(max(c, 0.0), 48.0) * 0.30;
+  return sunColor * (square * 24.0 * core + glow * 5.0);
 }
 
 /*
@@ -1207,17 +1225,21 @@ void main() {
   if (md > 0.9) {
     vec3 mRight = normalize(cross(vec3(0.0, 1.0, 0.0), uMoonDir) + vec3(1e-4, 0.0, 0.0));
     vec3 mUp    = cross(uMoonDir, mRight);
-    const float MOON_R = 0.045;
+    const float MOON_R = 0.038;
     vec3 rel = dir / max(md, 1e-3) - uMoonDir;
     vec2 muv = vec2(dot(rel, mRight), dot(rel, mUp)) / MOON_R;
-    float r = length(muv);
-    if (r < 1.0) {
+    /* Square, like the sun — vanilla's moon is the same flat quad, and a round
+     * moon over a square sun looks like two different games sharing a sky.
+     * The phase terminator still sweeps across it as an ellipse, because that
+     * is how a shadow falls on anything, square or not. */
+    float cheb = max(abs(muv.x), abs(muv.y));
+    if (cheb < 1.0) {
       float k = cos(uMoonPhase * TAU);
       float term = muv.x - k * sqrt(max(0.0, 1.0 - muv.y * muv.y));
       float lit = smoothstep(-0.07, 0.07, term);
       vec4 face = texture(uAtlas, vec3(muv * 0.5 + 0.5, uMoonLayer));
       vec3 disc = toLinear(face.rgb) * uMoonColor * 2.4;
-      col = mix(col, disc, smoothstep(1.0, 0.90, r) * lit
+      col = mix(col, disc, (1.0 - smoothstep(0.92, 1.0, cheb)) * lit
                 * (1.0 - uRain * 0.85) * mix(0.12, 1.0, uStarAlpha));
     }
   }
@@ -1284,17 +1306,33 @@ ${COMMON}
 ${NOISE_LIB}
 
 const float CLOUD_BOTTOM = 150.0;
-const float CLOUD_TOP    = 182.0;
+const float CLOUD_TOP    = 158.0;
+
+/*
+ * Minecraft's clouds are blocky prisms on a 12-block grid, about four blocks
+ * thick, drifting slowly west with their position tied to the world clock —
+ * and that blockiness is as much a part of the game's silhouette as the
+ * square sun. So the density field is quantised to the cloud grid before the
+ * noise reads it: the outlines come out as steps, exactly as the original
+ * draws them, while the march through the volume still lights them like
+ * bodies — Beer's law, a powder edge, a lit face toward the sun — which is
+ * what the flat vanilla quad never had.
+ */
+const float CLOUD_CELL = 12.0;
 
 float cloudDensity(vec3 p) {
   float h = (p.y - CLOUD_BOTTOM) / (CLOUD_TOP - CLOUD_BOTTOM);
   if (h < 0.0 || h > 1.0) return 0.0;
-  /* Fat in the middle, wispy against both faces of the slab, so the cloud has
-   * a base and a top rather than being a slice cut off flat. */
-  float shape = smoothstep(0.0, 0.30, h) * smoothstep(1.0, 0.55, h);
-  vec3 q = p * 0.0072 + vec3(uTime * 0.0060, 0.0, uTime * 0.0031);
-  float d = fbm3(uNoise, q) - mix(0.53, 0.36, uRain);
-  return max(d, 0.0) * shape * mix(2.4, 5.0, uRain);
+  /* West is -X. The drift is slow enough to be invisible until you stop and
+   * watch for it, which is the vanilla speed. */
+  vec2 drifted = p.xz + vec2(uTime * 0.85, 0.0);
+  vec2 cell = floor(drifted / CLOUD_CELL) * CLOUD_CELL;
+  float d = fbm3(uNoise, vec3(cell.x, 0.0, cell.y) * 0.0072)
+          - mix(0.54, 0.38, uRain);
+  /* A soft top and a flat base: vanilla's prisms are flat underneath, and the
+   * asymmetry is visible from the ground. */
+  float shape = smoothstep(0.0, 0.10, h) * smoothstep(1.0, 0.65, h);
+  return max(d, 0.0) * shape * mix(3.2, 6.0, uRain);
 }
 
 void main() {

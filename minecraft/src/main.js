@@ -31,6 +31,7 @@ import { Input } from './game/input.js';
 import { Interaction } from './game/interact.js';
 import { GameAudio } from './game/audio.js';
 import { makeEnv, advance } from './game/time.js';
+import { blockOf } from './game/items.js';
 import { updateMobs, spawnCycle } from './game/mobs.js';
 import { HUD } from './ui/hud.js';
 import { Screens } from './ui/screens.js';
@@ -406,6 +407,7 @@ function frame(now) {
   game.renderer.render(game.world, game.player, game.env, {
     hit: game.hit,
     breakStage: game.interaction ? game.interaction.stage : -1,
+    heldBlock: blockOf(game.player.inventory.heldId()),
     particles: game.particles,
     mobs: game.mobs,
     items: game.interaction ? game.interaction.items : [],

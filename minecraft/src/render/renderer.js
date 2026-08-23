@@ -117,6 +117,8 @@ export class Renderer {
     this.cornerVBO = null;
     this.mobVAOs = new Map();
     this.itemCubes = new Map();
+    this.handCubes = new Map();
+    this.handSwing = 0;
 
     const gl = this.gl;
     gl.enable(gl.DEPTH_TEST);
@@ -621,6 +623,12 @@ export class Renderer {
     const bloom = this.quality.bloom ? this.renderBloom() : null;
     const rays = this.quality.godrays ? this.renderGodrays(env, fwd) : null;
     this.composite(env, ssao, bloom, rays, underwater);
+
+    /* ---- 12. the hand ---------------------------------------------- */
+    this.handSwing = ui.breakStage >= 0
+      ? (this.handSwing + 0.25) % 1
+      : Math.max(0, this.handSwing - 0.12);
+    if (ui.heldBlock) this.drawHand(world, player, env, ui.heldBlock);
 
     this.frames++;
     this.stats.ms = performance.now() - t0;
@@ -1188,6 +1196,90 @@ export class Renderer {
     gl.enable(gl.DEPTH_TEST);
   }
 
+  /* ---------------------------------------------------------------- *
+   * The held block
+   *
+   * The last thing drawn, over the finished frame with the depth cleared —
+   * which is exactly how the original does it, and for the same reason: the
+   * hand must never clip into a wall the player is standing against.
+   *
+   * The cube is placed in world space every frame from the camera's own
+   * basis, so it inherits the world's lighting: it goes dark in a cave and
+   * warm near a torch, because uLightUV is sampled at the player. That one
+   * detail is most of what makes a held block feel attached to the scene
+   * rather than pasted on it.
+   * ---------------------------------------------------------------- */
+
+  drawHand(world, player, env, blockId) {
+    const p = this.programs.entity;
+    if (!p || !blockId) return;
+    const gl = this.gl;
+    let v = this.handCubes.get(blockId);
+    if (v === undefined) {
+      v = makeHandCube(gl, blockId);
+      this.handCubes.set(blockId, v);
+    }
+    if (!v) return;
+
+    const cam = player.cameraPos ? player.cameraPos() : player.eyePos();
+    const ex = cam.x !== undefined ? cam.x : cam[0];
+    const ey = cam.y !== undefined ? cam.y : cam[1];
+    const ez = cam.z !== undefined ? cam.z : cam[2];
+    const cy = Math.cos(player.yaw), sy = Math.sin(player.yaw);
+    const cp = Math.cos(player.pitch), sp = Math.sin(player.pitch);
+    const fwd = [sy * cp, sp, cy * cp];
+    const right = [cy, 0, -sy];
+    const up = [-sy * sp, cp, -cy * sp];
+
+    /* Down-right of the view, swaying with the walk, dipping with the swing. */
+    const bobX = player.bob ? player.bob.x * 2.5 : 0;
+    const bobY = player.bob ? player.bob.y * 2.5 : 0;
+    const swing = this.handSwing || 0;
+    const dip = Math.sin(Math.min(1, swing) * Math.PI) * 0.22;
+    const ox = ex + fwd[0] * 0.62 + right[0] * (0.38 + bobX) + up[0] * (-0.34 + bobY - dip);
+    const oy = ey + fwd[1] * 0.62 + right[1] * (0.38 + bobX) + up[1] * (-0.34 + bobY - dip);
+    const oz = ez + fwd[2] * 0.62 + right[2] * (0.38 + bobX) + up[2] * (-0.34 + bobY - dip);
+
+    /* The camera basis, scaled, with a fixed friendly turn so two faces show. */
+    const a = 0.55, m = this.model;
+    const ca = Math.cos(0.65), sa = Math.sin(0.65);
+    const rx = [right[0] * ca - fwd[0] * sa, right[1] * ca - fwd[1] * sa, right[2] * ca - fwd[2] * sa];
+    const rz = [right[0] * sa + fwd[0] * ca, right[1] * sa + fwd[1] * ca, right[2] * sa + fwd[2] * ca];
+    m[0] = rx[0] * a; m[1] = rx[1] * a; m[2] = rx[2] * a; m[3] = 0;
+    m[4] = up[0] * a; m[5] = up[1] * a; m[6] = up[2] * a; m[7] = 0;
+    m[8] = rz[0] * a; m[9] = rz[1] * a; m[10] = rz[2] * a; m[11] = 0;
+    m[12] = ox; m[13] = oy; m[14] = oz; m[15] = 1;
+
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    this.use(p);
+    this.umat(p, 'uViewProj', this.viewProj);
+    this.umat(p, 'uView', this.view);
+    this.umat(p, 'uModel', m);
+    this.u3v(p, 'uCamPos', this.camPos);
+    this.u3v(p, 'uSunDir', env.sunDir);
+    this.u3v(p, 'uSunColor', env.sunColor);
+    this.u3v(p, 'uSkyTop', env.skyTop);
+    this.u3v(p, 'uSkyHorizon', env.skyHorizon);
+    this.u3v(p, 'uAmbient', env.ambient);
+    this.u3v(p, 'uFogColor', env.fogColor);
+    this.u1f(p, 'uFogDensity', 0);
+    this.u1f(p, 'uTime', this.time);
+    this.u1f(p, 'uAlphaTest', 0.4);
+    this.u1f(p, 'uShadowTexel', 0);
+    const lt = world.getLight(Math.floor(ex), Math.floor(ey), Math.floor(ez));
+    this.u2f(p, 'uLightUV', lt.sky / 15, lt.block / 15);
+    this.u4f(p, 'uTint', 1, 1, 1, 0);
+    const bl = p.u.uBones;
+    if (bl) gl.uniformMatrix4fv(bl, false, this.bones);
+    this.u1i(p, 'uAtlas', U_ALBEDO);
+    this.u1i(p, 'uMerAtlas', U_MER);
+    this.bindTex(U_ALBEDO, gl.TEXTURE_2D_ARRAY, this.albedoTex);
+    this.bindTex(U_MER, gl.TEXTURE_2D_ARRAY, this.merTex);
+    gl.bindVertexArray(v.vao);
+    gl.drawElements(gl.TRIANGLES, v.count, gl.UNSIGNED_SHORT, 0);
+    gl.bindVertexArray(null);
+  }
+
   /* One-pixel stand-ins, so a disabled effect still has something to sample
    * and the composite shader needs no branch for it. */
   white() {
@@ -1269,6 +1361,52 @@ function makeEntityVAO(gl, mesh) {
   gl.bindVertexArray(null);
   gl.bindBuffer(gl.ARRAY_BUFFER, null);
   return { vao, vbo, ibo, count: mesh.count };
+}
+
+/*
+ * A unit cube in the ENTITY layout, textured per face from the block's own
+ * atlas layers, centred on its origin so the hand matrix can spin it.
+ */
+function makeHandCube(gl, blockId) {
+  const def = blockDef(blockId);
+  if (!def || def.render === 'none') return null;
+  const texFor = (f) => {
+    const t = def.tex;
+    if (f === 2) return t.top;
+    if (f === 3) return t.bottom;
+    if (f === 4) return t.south || t.side;
+    if (f === 5) return t.north || t.side;
+    if (f === 0) return t.east || t.side;
+    return t.west || t.side;
+  };
+  const CORNERS = [
+    [[1, 0, 1], [1, 0, 0], [1, 1, 0], [1, 1, 1]],
+    [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]],
+    [[0, 1, 1], [1, 1, 1], [1, 1, 0], [0, 1, 0]],
+    [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]],
+    [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]],
+    [[1, 0, 0], [0, 0, 0], [0, 1, 0], [1, 1, 0]],
+  ];
+  const NORMALS = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+  const verts = new Float32Array(24 * 10);
+  const idx = new Uint16Array(36);
+  let vi = 0, ii = 0;
+  for (let f = 0; f < 6; f++) {
+    const layer = texLayer(texFor(f));
+    const n = NORMALS[f];
+    const uvAxis = (f === 2 || f === 3) ? [0, 2] : (f === 0 || f === 1) ? [2, 1] : [0, 1];
+    const base = vi / 10;
+    for (let k = 0; k < 4; k++) {
+      const c = CORNERS[f][k];
+      verts[vi++] = c[0] - 0.5; verts[vi++] = c[1] - 0.5; verts[vi++] = c[2] - 0.5;
+      verts[vi++] = n[0]; verts[vi++] = n[1]; verts[vi++] = n[2];
+      verts[vi++] = c[uvAxis[0]]; verts[vi++] = 1 - c[uvAxis[1]];
+      verts[vi++] = 0; verts[vi++] = layer;
+    }
+    idx[ii++] = base; idx[ii++] = base + 1; idx[ii++] = base + 2;
+    idx[ii++] = base; idx[ii++] = base + 2; idx[ii++] = base + 3;
+  }
+  return makeEntityVAO(gl, { vertices: verts, indices: idx, count: 36 });
 }
 
 /* An item entity carries an item id; the cube it is drawn as needs a block. */

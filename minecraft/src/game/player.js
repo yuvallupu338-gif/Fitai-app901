@@ -306,6 +306,21 @@ export class Player {
     ];
   }
 
+  /* Is there anything to stand on if the box shifts by (dx, dz)? Sampled at
+   * the four corners of the shifted footprint, half a block down. */
+  _groundAhead(world, box, dx, dz) {
+    const y = Math.floor(box.minY - 0.45);
+    const xs = [box.minX + dx, box.maxX + dx];
+    const zs = [box.minZ + dz, box.maxZ + dz];
+    for (const x of xs) {
+      for (const z of zs) {
+        const id = world.getBlock(Math.floor(x), y, Math.floor(z));
+        if (id && blockDef(id).solid) return true;
+      }
+    }
+    return false;
+  }
+
   /* Unit forward, the same convention as core/math.js. */
   forward(out) {
     const cp = Math.cos(this.pitch);
@@ -492,6 +507,20 @@ export class Player {
     const box = this.aabb(this._box);
     const startX = this.pos.x, startY = this.pos.y, startZ = this.pos.z;
     const dx = this.vel.x * dt, dz = this.vel.z * dt;
+
+    /*
+     * The sneak edge guard. Holding sneak at a cliff edge must not let you
+     * walk off it — that promise is why scaffolding over a drop is a routine
+     * job in Minecraft rather than a nerve test, and its absence is one of the
+     * first things a player's feet notice. Each horizontal axis is tried on
+     * its own: if the move would leave the box with no ground anywhere under
+     * it, that axis is cancelled and the other still stands, which is what
+     * lets you slide along the rim of a hole instead of stopping dead.
+     */
+    if (this.sneaking && wasOnGround && !this.flying) {
+      if (this.vel.x !== 0 && !this._groundAhead(world, box, this.vel.x * dt, 0)) this.vel.x = 0;
+      if (this.vel.z !== 0 && !this._groundAhead(world, box, 0, this.vel.z * dt)) this.vel.z = 0;
+    }
 
     const r = moveAABB(world, box, this.vel, dt, this._res);
     let px = r.x, py = r.y, pz = r.z;

@@ -45,6 +45,15 @@ const ITEM_GRAVITY = 16;          /* 0.04 blocks per tick per tick, in seconds *
 const ITEM_DRAG = 0.54;           /* per second, applied as a power of dt      */
 const ITEM_WATER_LIFT = 11;
 const ITEM_DESPAWN = 300;         /* five minutes, exactly like the original   */
+/* Vanilla's mining XP ranges, for the ores that smelt nothing. */
+const ORE_XP = {
+  coal_ore: [0, 2],
+  redstone_ore: [1, 5],
+  lapis_ore: [2, 5],
+  diamond_ore: [3, 7],
+  emerald_ore: [3, 7],
+};
+
 const PICKUP_DELAY = 0.5;         /* so a drop is not re-collected instantly   */
 const ATTRACT_RANGE = 1.5;
 const PICKUP_RANGE = 0.7;
@@ -534,6 +543,11 @@ export class Interaction {
       }
       if (drop && canHarvest(item, id)) {
         for (const d of dropsOf(def)) this.spawnDrop(x + 0.5, y + 0.25, z + 0.5, d.item, d.count);
+        /* Ores pay experience on the spot — but only the ones that drop their
+         * mineral rather than themselves, which is Minecraft's own rule: coal
+         * pays, iron does not, because iron is paid at the furnace. */
+        const xp = ORE_XP[def.name];
+        if (xp && player.addXP) player.addXP(xp[0] + ((Math.random() * (xp[1] - xp[0] + 1)) | 0));
       }
     }
 
