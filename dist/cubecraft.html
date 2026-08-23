@@ -20,7 +20,7 @@
      the CSSOM (el.style.width = …), which CSP permits, and never through a
      style attribute, which it would not. frame-ancestors is omitted — it is
      ignored in a meta tag. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-qAV+qBoxkKlqNV22OnNZPP/F+tK5ERo61/Kt50sD034='; style-src 'sha256-EgYEbYnUDFT0VOc796zd8rSFh/tvTA0LdaT4pLneybk='; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; media-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-KpPu3VVKEy++vYp9SCgH9cwfANTK8biI3XsOIH1VB/I='; style-src 'sha256-EgYEbYnUDFT0VOc796zd8rSFh/tvTA0LdaT4pLneybk='; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; media-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%237b5b34'/><path d='M0 0h32v11H0z' fill='%235b8f3a'/><path d='M0 8h32v3H0z' fill='%234a7a2e'/><path d='M4 14h5v5H4zm10 3h5v5h-5zm9-6h5v5h-5z' fill='%23000' opacity='.16'/></svg>">
 <style>
 /*
@@ -2185,20 +2185,38 @@ vec3 atmosphere(vec3 dir, vec3 sunDir, vec3 skyTop, vec3 skyHorizon, float rain)
 }
 
 /*
- * The sun disc. Minecraft's sun is a square about 1.5 degrees across; a real
- * one is 0.53. This splits the difference — big enough to read at a glance,
- * round enough to belong to the sky above. Limb darkening is not decoration:
- * the rim of the photosphere is seen at a shallower angle through more of
- * itself, so it is dimmer and redder, and that gradient is most of what stops
- * a bright circle reading as a decal.
+ * The sun. Minecraft's sun is a SQUARE, and that is not negotiable — it has
+ * been a square since 2009 and it is one of the two or three shapes that make
+ * a screenshot read as Minecraft before anything else registers. "Better
+ * graphics" here means what a shader pack means: keep the square, and give it
+ * what the flat texture never had — a hot core, a soft warm halo for the bloom
+ * pass to pick up, and the vanilla behaviour of growing as it approaches the
+ * horizon.
+ *
+ * The square is built in the sun's own frame: project the view ray onto the
+ * two axes perpendicular to the sun direction and take the Chebyshev distance,
+ * which is to a square what the Euclidean distance is to a circle.
  */
 vec3 sunDisc(vec3 dir, vec3 sunDir, vec3 sunColor) {
-  float c = clamp(dot(dir, sunDir), -1.0, 1.0);
-  float d = smoothstep(0.99975, 0.99995, c);
-  float mu = sqrt(clamp(d, 0.0, 1.0));
-  vec3 limb = mix(vec3(0.72, 0.46, 0.30), vec3(1.0), mu);
-  float glow = pow(max(c, 0.0), 1200.0) * 0.55 + pow(max(c, 0.0), 48.0) * 0.045;
-  return sunColor * (d * 26.0 * limb + glow * 6.0);
+  float c = dot(dir, sunDir);
+  if (c < 0.95) {
+    /* Only the wide halo reaches out here. */
+    return sunColor * pow(max(c, 0.0), 48.0) * 0.30;
+  }
+  vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), sunDir) + vec3(1e-4, 0.0, 0.0));
+  vec3 up = cross(sunDir, right);
+  vec3 rel = dir / max(c, 1e-3) - sunDir;
+  vec2 uv = vec2(dot(rel, right), dot(rel, up));
+
+  /* Vanilla's sun swells near the horizon. */
+  float half_ = 0.028 * (1.0 + (1.0 - smoothstep(0.0, 0.35, abs(sunDir.y))) * 0.5);
+  float cheb = max(abs(uv.x), abs(uv.y));
+  float square = 1.0 - smoothstep(half_ * 0.92, half_, cheb);
+  /* The core brightens toward the centre so the square is not a flat decal. */
+  float core = 1.0 - smoothstep(0.0, half_, cheb) * 0.35;
+
+  float glow = pow(max(c, 0.0), 900.0) * 0.8 + pow(max(c, 0.0), 48.0) * 0.30;
+  return sunColor * (square * 24.0 * core + glow * 5.0);
 }
 
 /*
@@ -3189,17 +3207,21 @@ void main() {
   if (md > 0.9) {
     vec3 mRight = normalize(cross(vec3(0.0, 1.0, 0.0), uMoonDir) + vec3(1e-4, 0.0, 0.0));
     vec3 mUp    = cross(uMoonDir, mRight);
-    const float MOON_R = 0.045;
+    const float MOON_R = 0.038;
     vec3 rel = dir / max(md, 1e-3) - uMoonDir;
     vec2 muv = vec2(dot(rel, mRight), dot(rel, mUp)) / MOON_R;
-    float r = length(muv);
-    if (r < 1.0) {
+    /* Square, like the sun — vanilla's moon is the same flat quad, and a round
+     * moon over a square sun looks like two different games sharing a sky.
+     * The phase terminator still sweeps across it as an ellipse, because that
+     * is how a shadow falls on anything, square or not. */
+    float cheb = max(abs(muv.x), abs(muv.y));
+    if (cheb < 1.0) {
       float k = cos(uMoonPhase * TAU);
       float term = muv.x - k * sqrt(max(0.0, 1.0 - muv.y * muv.y));
       float lit = smoothstep(-0.07, 0.07, term);
       vec4 face = texture(uAtlas, vec3(muv * 0.5 + 0.5, uMoonLayer));
       vec3 disc = toLinear(face.rgb) * uMoonColor * 2.4;
-      col = mix(col, disc, smoothstep(1.0, 0.90, r) * lit
+      col = mix(col, disc, (1.0 - smoothstep(0.92, 1.0, cheb)) * lit
                 * (1.0 - uRain * 0.85) * mix(0.12, 1.0, uStarAlpha));
     }
   }
@@ -3266,17 +3288,33 @@ ${COMMON}
 ${NOISE_LIB}
 
 const float CLOUD_BOTTOM = 150.0;
-const float CLOUD_TOP    = 182.0;
+const float CLOUD_TOP    = 158.0;
+
+/*
+ * Minecraft's clouds are blocky prisms on a 12-block grid, about four blocks
+ * thick, drifting slowly west with their position tied to the world clock —
+ * and that blockiness is as much a part of the game's silhouette as the
+ * square sun. So the density field is quantised to the cloud grid before the
+ * noise reads it: the outlines come out as steps, exactly as the original
+ * draws them, while the march through the volume still lights them like
+ * bodies — Beer's law, a powder edge, a lit face toward the sun — which is
+ * what the flat vanilla quad never had.
+ */
+const float CLOUD_CELL = 12.0;
 
 float cloudDensity(vec3 p) {
   float h = (p.y - CLOUD_BOTTOM) / (CLOUD_TOP - CLOUD_BOTTOM);
   if (h < 0.0 || h > 1.0) return 0.0;
-  /* Fat in the middle, wispy against both faces of the slab, so the cloud has
-   * a base and a top rather than being a slice cut off flat. */
-  float shape = smoothstep(0.0, 0.30, h) * smoothstep(1.0, 0.55, h);
-  vec3 q = p * 0.0072 + vec3(uTime * 0.0060, 0.0, uTime * 0.0031);
-  float d = fbm3(uNoise, q) - mix(0.53, 0.36, uRain);
-  return max(d, 0.0) * shape * mix(2.4, 5.0, uRain);
+  /* West is -X. The drift is slow enough to be invisible until you stop and
+   * watch for it, which is the vanilla speed. */
+  vec2 drifted = p.xz + vec2(uTime * 0.85, 0.0);
+  vec2 cell = floor(drifted / CLOUD_CELL) * CLOUD_CELL;
+  float d = fbm3(uNoise, vec3(cell.x, 0.0, cell.y) * 0.0072)
+          - mix(0.54, 0.38, uRain);
+  /* A soft top and a flat base: vanilla's prisms are flat underneath, and the
+   * asymmetry is visible from the ground. */
+  float shape = smoothstep(0.0, 0.10, h) * smoothstep(1.0, 0.65, h);
+  return max(d, 0.0) * shape * mix(3.2, 6.0, uRain);
 }
 
 void main() {
@@ -8762,6 +8800,8 @@ class Renderer {
     this.cornerVBO = null;
     this.mobVAOs = new Map();
     this.itemCubes = new Map();
+    this.handCubes = new Map();
+    this.handSwing = 0;
 
     const gl = this.gl;
     gl.enable(gl.DEPTH_TEST);
@@ -9266,6 +9306,12 @@ class Renderer {
     const bloom = this.quality.bloom ? this.renderBloom() : null;
     const rays = this.quality.godrays ? this.renderGodrays(env, fwd) : null;
     this.composite(env, ssao, bloom, rays, underwater);
+
+    /* ---- 12. the hand ---------------------------------------------- */
+    this.handSwing = ui.breakStage >= 0
+      ? (this.handSwing + 0.25) % 1
+      : Math.max(0, this.handSwing - 0.12);
+    if (ui.heldBlock) this.drawHand(world, player, env, ui.heldBlock);
 
     this.frames++;
     this.stats.ms = performance.now() - t0;
@@ -9833,6 +9879,90 @@ class Renderer {
     gl.enable(gl.DEPTH_TEST);
   }
 
+  /* ---------------------------------------------------------------- *
+   * The held block
+   *
+   * The last thing drawn, over the finished frame with the depth cleared —
+   * which is exactly how the original does it, and for the same reason: the
+   * hand must never clip into a wall the player is standing against.
+   *
+   * The cube is placed in world space every frame from the camera's own
+   * basis, so it inherits the world's lighting: it goes dark in a cave and
+   * warm near a torch, because uLightUV is sampled at the player. That one
+   * detail is most of what makes a held block feel attached to the scene
+   * rather than pasted on it.
+   * ---------------------------------------------------------------- */
+
+  drawHand(world, player, env, blockId) {
+    const p = this.programs.entity;
+    if (!p || !blockId) return;
+    const gl = this.gl;
+    let v = this.handCubes.get(blockId);
+    if (v === undefined) {
+      v = makeHandCube(gl, blockId);
+      this.handCubes.set(blockId, v);
+    }
+    if (!v) return;
+
+    const cam = player.cameraPos ? player.cameraPos() : player.eyePos();
+    const ex = cam.x !== undefined ? cam.x : cam[0];
+    const ey = cam.y !== undefined ? cam.y : cam[1];
+    const ez = cam.z !== undefined ? cam.z : cam[2];
+    const cy = Math.cos(player.yaw), sy = Math.sin(player.yaw);
+    const cp = Math.cos(player.pitch), sp = Math.sin(player.pitch);
+    const fwd = [sy * cp, sp, cy * cp];
+    const right = [cy, 0, -sy];
+    const up = [-sy * sp, cp, -cy * sp];
+
+    /* Down-right of the view, swaying with the walk, dipping with the swing. */
+    const bobX = player.bob ? player.bob.x * 2.5 : 0;
+    const bobY = player.bob ? player.bob.y * 2.5 : 0;
+    const swing = this.handSwing || 0;
+    const dip = Math.sin(Math.min(1, swing) * Math.PI) * 0.22;
+    const ox = ex + fwd[0] * 0.62 + right[0] * (0.38 + bobX) + up[0] * (-0.34 + bobY - dip);
+    const oy = ey + fwd[1] * 0.62 + right[1] * (0.38 + bobX) + up[1] * (-0.34 + bobY - dip);
+    const oz = ez + fwd[2] * 0.62 + right[2] * (0.38 + bobX) + up[2] * (-0.34 + bobY - dip);
+
+    /* The camera basis, scaled, with a fixed friendly turn so two faces show. */
+    const a = 0.55, m = this.model;
+    const ca = Math.cos(0.65), sa = Math.sin(0.65);
+    const rx = [right[0] * ca - fwd[0] * sa, right[1] * ca - fwd[1] * sa, right[2] * ca - fwd[2] * sa];
+    const rz = [right[0] * sa + fwd[0] * ca, right[1] * sa + fwd[1] * ca, right[2] * sa + fwd[2] * ca];
+    m[0] = rx[0] * a; m[1] = rx[1] * a; m[2] = rx[2] * a; m[3] = 0;
+    m[4] = up[0] * a; m[5] = up[1] * a; m[6] = up[2] * a; m[7] = 0;
+    m[8] = rz[0] * a; m[9] = rz[1] * a; m[10] = rz[2] * a; m[11] = 0;
+    m[12] = ox; m[13] = oy; m[14] = oz; m[15] = 1;
+
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    this.use(p);
+    this.umat(p, 'uViewProj', this.viewProj);
+    this.umat(p, 'uView', this.view);
+    this.umat(p, 'uModel', m);
+    this.u3v(p, 'uCamPos', this.camPos);
+    this.u3v(p, 'uSunDir', env.sunDir);
+    this.u3v(p, 'uSunColor', env.sunColor);
+    this.u3v(p, 'uSkyTop', env.skyTop);
+    this.u3v(p, 'uSkyHorizon', env.skyHorizon);
+    this.u3v(p, 'uAmbient', env.ambient);
+    this.u3v(p, 'uFogColor', env.fogColor);
+    this.u1f(p, 'uFogDensity', 0);
+    this.u1f(p, 'uTime', this.time);
+    this.u1f(p, 'uAlphaTest', 0.4);
+    this.u1f(p, 'uShadowTexel', 0);
+    const lt = world.getLight(Math.floor(ex), Math.floor(ey), Math.floor(ez));
+    this.u2f(p, 'uLightUV', lt.sky / 15, lt.block / 15);
+    this.u4f(p, 'uTint', 1, 1, 1, 0);
+    const bl = p.u.uBones;
+    if (bl) gl.uniformMatrix4fv(bl, false, this.bones);
+    this.u1i(p, 'uAtlas', U_ALBEDO);
+    this.u1i(p, 'uMerAtlas', U_MER);
+    this.bindTex(U_ALBEDO, gl.TEXTURE_2D_ARRAY, this.albedoTex);
+    this.bindTex(U_MER, gl.TEXTURE_2D_ARRAY, this.merTex);
+    gl.bindVertexArray(v.vao);
+    gl.drawElements(gl.TRIANGLES, v.count, gl.UNSIGNED_SHORT, 0);
+    gl.bindVertexArray(null);
+  }
+
   /* One-pixel stand-ins, so a disabled effect still has something to sample
    * and the composite shader needs no branch for it. */
   white() {
@@ -9914,6 +10044,52 @@ function makeEntityVAO(gl, mesh) {
   gl.bindVertexArray(null);
   gl.bindBuffer(gl.ARRAY_BUFFER, null);
   return { vao, vbo, ibo, count: mesh.count };
+}
+
+/*
+ * A unit cube in the ENTITY layout, textured per face from the block's own
+ * atlas layers, centred on its origin so the hand matrix can spin it.
+ */
+function makeHandCube(gl, blockId) {
+  const def = blockDef(blockId);
+  if (!def || def.render === 'none') return null;
+  const texFor = (f) => {
+    const t = def.tex;
+    if (f === 2) return t.top;
+    if (f === 3) return t.bottom;
+    if (f === 4) return t.south || t.side;
+    if (f === 5) return t.north || t.side;
+    if (f === 0) return t.east || t.side;
+    return t.west || t.side;
+  };
+  const CORNERS = [
+    [[1, 0, 1], [1, 0, 0], [1, 1, 0], [1, 1, 1]],
+    [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]],
+    [[0, 1, 1], [1, 1, 1], [1, 1, 0], [0, 1, 0]],
+    [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]],
+    [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]],
+    [[1, 0, 0], [0, 0, 0], [0, 1, 0], [1, 1, 0]],
+  ];
+  const NORMALS = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+  const verts = new Float32Array(24 * 10);
+  const idx = new Uint16Array(36);
+  let vi = 0, ii = 0;
+  for (let f = 0; f < 6; f++) {
+    const layer = texLayer(texFor(f));
+    const n = NORMALS[f];
+    const uvAxis = (f === 2 || f === 3) ? [0, 2] : (f === 0 || f === 1) ? [2, 1] : [0, 1];
+    const base = vi / 10;
+    for (let k = 0; k < 4; k++) {
+      const c = CORNERS[f][k];
+      verts[vi++] = c[0] - 0.5; verts[vi++] = c[1] - 0.5; verts[vi++] = c[2] - 0.5;
+      verts[vi++] = n[0]; verts[vi++] = n[1]; verts[vi++] = n[2];
+      verts[vi++] = c[uvAxis[0]]; verts[vi++] = 1 - c[uvAxis[1]];
+      verts[vi++] = 0; verts[vi++] = layer;
+    }
+    idx[ii++] = base; idx[ii++] = base + 1; idx[ii++] = base + 2;
+    idx[ii++] = base; idx[ii++] = base + 2; idx[ii++] = base + 3;
+  }
+  return makeEntityVAO(gl, { vertices: verts, indices: idx, count: 36 });
 }
 
 /* An item entity carries an item id; the cube it is drawn as needs a block. */
@@ -16151,6 +16327,21 @@ class Player {
     ];
   }
 
+  /* Is there anything to stand on if the box shifts by (dx, dz)? Sampled at
+   * the four corners of the shifted footprint, half a block down. */
+  _groundAhead(world, box, dx, dz) {
+    const y = Math.floor(box.minY - 0.45);
+    const xs = [box.minX + dx, box.maxX + dx];
+    const zs = [box.minZ + dz, box.maxZ + dz];
+    for (const x of xs) {
+      for (const z of zs) {
+        const id = world.getBlock(Math.floor(x), y, Math.floor(z));
+        if (id && blockDef(id).solid) return true;
+      }
+    }
+    return false;
+  }
+
   /* Unit forward, the same convention as core/math.js. */
   forward(out) {
     const cp = Math.cos(this.pitch);
@@ -16337,6 +16528,20 @@ class Player {
     const box = this.aabb(this._box);
     const startX = this.pos.x, startY = this.pos.y, startZ = this.pos.z;
     const dx = this.vel.x * dt, dz = this.vel.z * dt;
+
+    /*
+     * The sneak edge guard. Holding sneak at a cliff edge must not let you
+     * walk off it — that promise is why scaffolding over a drop is a routine
+     * job in Minecraft rather than a nerve test, and its absence is one of the
+     * first things a player's feet notice. Each horizontal axis is tried on
+     * its own: if the move would leave the box with no ground anywhere under
+     * it, that axis is cancelled and the other still stands, which is what
+     * lets you slide along the rim of a hole instead of stopping dead.
+     */
+    if (this.sneaking && wasOnGround && !this.flying) {
+      if (this.vel.x !== 0 && !this._groundAhead(world, box, this.vel.x * dt, 0)) this.vel.x = 0;
+      if (this.vel.z !== 0 && !this._groundAhead(world, box, 0, this.vel.z * dt)) this.vel.z = 0;
+    }
 
     const r = moveAABB(world, box, this.vel, dt, this._res);
     let px = r.x, py = r.y, pz = r.z;
@@ -17668,6 +17873,15 @@ const ITEM_GRAVITY = 16;          /* 0.04 blocks per tick per tick, in seconds *
 const ITEM_DRAG = 0.54;           /* per second, applied as a power of dt      */
 const ITEM_WATER_LIFT = 11;
 const ITEM_DESPAWN = 300;         /* five minutes, exactly like the original   */
+/* Vanilla's mining XP ranges, for the ores that smelt nothing. */
+const ORE_XP = {
+  coal_ore: [0, 2],
+  redstone_ore: [1, 5],
+  lapis_ore: [2, 5],
+  diamond_ore: [3, 7],
+  emerald_ore: [3, 7],
+};
+
 const PICKUP_DELAY = 0.5;         /* so a drop is not re-collected instantly   */
 const ATTRACT_RANGE = 1.5;
 const PICKUP_RANGE = 0.7;
@@ -18157,6 +18371,11 @@ class Interaction {
       }
       if (drop && canHarvest(item, id)) {
         for (const d of dropsOf(def)) this.spawnDrop(x + 0.5, y + 0.25, z + 0.5, d.item, d.count);
+        /* Ores pay experience on the spot — but only the ones that drop their
+         * mineral rather than themselves, which is Minecraft's own rule: coal
+         * pays, iron does not, because iron is paid at the furnace. */
+        const xp = ORE_XP[def.name];
+        if (xp && player.addXP) player.addXP(xp[0] + ((Math.random() * (xp[1] - xp[0] + 1)) | 0));
       }
     }
 
@@ -20878,6 +21097,7 @@ const { Input } = __m["minecraft/src/game/input.js"];
 const { Interaction } = __m["minecraft/src/game/interact.js"];
 const { GameAudio } = __m["minecraft/src/game/audio.js"];
 const { makeEnv, advance } = __m["minecraft/src/game/time.js"];
+const { blockOf } = __m["minecraft/src/game/items.js"];
 const { updateMobs, spawnCycle } = __m["minecraft/src/game/mobs.js"];
 const { HUD } = __m["minecraft/src/ui/hud.js"];
 const { Screens } = __m["minecraft/src/ui/screens.js"];
@@ -21253,6 +21473,7 @@ function frame(now) {
   game.renderer.render(game.world, game.player, game.env, {
     hit: game.hit,
     breakStage: game.interaction ? game.interaction.stage : -1,
+    heldBlock: blockOf(game.player.inventory.heldId()),
     particles: game.particles,
     mobs: game.mobs,
     items: game.interaction ? game.interaction.items : [],
