@@ -32,7 +32,6 @@ import { Interaction } from './game/interact.js';
 import { GameAudio } from './game/audio.js';
 import { makeEnv, advance } from './game/time.js';
 import { updateMobs, spawnCycle } from './game/mobs.js';
-import { itemDef } from './game/items.js';
 import { HUD } from './ui/hud.js';
 import { Screens } from './ui/screens.js';
 import { makeIconCache } from './ui/icons.js';
@@ -173,10 +172,19 @@ async function enterWorld(seed, mode, saved) {
   game.mobs.length = 0;
   game.particles.clear();
   game.interaction = new Interaction(game.world, game.player, game.audio, game.particles);
-  game.interaction.on('pickup', (id, n) => {
-    const d = itemDef(id);
-    game.hud.toast((d.he || d.name) + (n > 1 ? ' ×' + n : ''), 1200);
+  /* interact.js emits (displayName, count, itemId). */
+  game.interaction.on('pickup', (name, n) => {
+    game.hud.toast(name + (n > 1 ? ' \u00d7' + n : ''), 1200);
+    game.audio.pickup();
   });
+  /* Right-clicking a crafting table, furnace or chest opens its window rather
+   * than placing whatever is in hand. Without this the blocks are furniture. */
+  game.interaction.on('open', (kind) => {
+    if (kind === 'crafting_table') openInventory('table');
+    else if (kind === 'furnace') openInventory('furnace');
+    else openInventory('inventory');
+  });
+  game.interaction.on('break', () => game.player.onMined && game.player.onMined());
 
   /*
    * Generate and mesh the ring around spawn before the fade lifts. Dropping a

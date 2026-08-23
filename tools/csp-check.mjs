@@ -4,10 +4,11 @@
  * Content-Security-Policy.
  *
  * localStorage is per-origin, not per-path. GitHub Pages serves the plan app at
- * /, this repo's larger FitAI at /app/ and the game at /backrooms/, and they
+ * /, this repo's larger FitAI at /app/, the voxel game at /minecraft/ and the
+ * Backrooms at /backrooms/, and they all
  * share one storage jar — which holds, among other things, the vendor API keys
  * this app keeps under `fitai.key.*`. A policy on one page secures nothing
- * while a neighbour has none, so all three are checked together.
+ * while a neighbour has none, so they are all checked together.
  *
  * For each page: drive it, collect every securitypolicyviolation the browser
  * raises, and then try to run code the way an injection would — an inline
@@ -39,6 +40,16 @@ const PAGES = [
         await page.click(`#nav button[data-tab="${t}"]`, { timeout: 5000 }).catch(() => {});
         await page.waitForTimeout(400);
       }
+    } },
+  { name: 'cubecraft  /minecraft/', url: `${BASE}/minecraft/index.html`,
+    drive: async page => {
+      /* The title screen is enough: every module is loaded and every listener
+       * registered by then, and generating a world under SwiftShader would
+       * make this check take minutes for nothing extra. */
+      await page.waitForTimeout(1800);
+      const b = page.locator('#btn-worlds');
+      if (await b.count()) await b.click().catch(() => {});
+      await page.waitForTimeout(600);
     } },
   { name: 'game       /backrooms/', url: `${BASE}/backrooms/index.html`,
     drive: async page => {

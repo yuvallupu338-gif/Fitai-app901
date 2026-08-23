@@ -54,6 +54,17 @@ everywhere from the tab icon to the progress card. It is served at `/app/` and
 keeps its own storage, so it does not touch anything above. See
 [`app/README.md`](app/README.md).
 
+### Also in this repo: `minecraft/`
+
+`minecraft/` is a Minecraft recreation: an endless voxel world generated as a
+pure function of its seed, with mining, building, crafting, survival and mobs,
+and a renderer that gives it the light the original never had — cascaded sun
+shadows, refractive water, screen-space ambient occlusion, a mip-chain bloom,
+volumetric clouds and ACES. 113 blocks, 187 items, 78 recipes and 163
+procedurally generated materials, none of which is a file. Served at
+`/minecraft/`, with a single-file copy at `dist/cubecraft.html`. See
+[`minecraft/README.md`](minecraft/README.md).
+
 ### Also in this repo: `backrooms/`
 
 `backrooms/` is a separate, self-contained app: a realistic first-person

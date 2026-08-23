@@ -102,6 +102,8 @@ export class Renderer {
 
     this.drawList = [];
     this.waterList = [];
+    this.shadowList = [];
+    this.shadowPlanes = new Float32Array(24);
     this.stats = { chunks: 0, sections: 0, tris: 0, draws: 0, ms: 0 };
     this.frames = 0;
     this.time = 0;
@@ -379,6 +381,7 @@ export class Renderer {
     const water = this.waterList;
     list.length = 0;
     water.length = 0;
+    this.shadowList.length = 0;
     const far = this.quality.viewDistance * 16 + 24;
     const far2 = far * far;
     let chunks = 0;
@@ -392,9 +395,17 @@ export class Renderer {
         const m = c.meshes[s];
         if (!m) continue;
         const y0 = s * SECTION_H;
-        if (!aabbInFrustum(this.planes, m.ox, y0, m.oz, m.ox + 16, y0 + SECTION_H, m.oz + 16)) continue;
         const dy = (y0 + 8) - camY;
         m.dist = dx * dx + dy * dy + dz * dz;
+        /*
+         * The shadow pass gets its own list, culled against the light rather
+         * than the camera. A wall just off the left edge of the screen still
+         * casts a shadow across what is on it, and culling the shadow pass by
+         * the view frustum makes that shadow appear and vanish as the player
+         * turns — which is far more distracting than the draw calls cost.
+         */
+        this.shadowList.push(m);
+        if (!aabbInFrustum(this.planes, m.ox, y0, m.oz, m.ox + 16, y0 + SECTION_H, m.oz + 16)) continue;
         list.push(m);
         if (m.water) water.push(m);
         any = true;
@@ -480,6 +491,16 @@ export class Renderer {
     }
   }
 
+  cullForShadow(out) {
+    out.length = 0;
+    const pl = this.shadowPlanes;
+    for (const m of this.shadowList) {
+      if (!aabbInFrustum(pl, m.ox, m.oy, m.oz, m.ox + 16, m.oy + SECTION_H, m.oz + 16)) continue;
+      out.push(m);
+    }
+    return out;
+  }
+
   renderShadows(list) {
     const gl = this.gl;
     const p = this.programs.shadow;
@@ -505,11 +526,15 @@ export class Renderer {
       gl.clear(gl.DEPTH_BUFFER_BIT);
       for (let i = 0; i < 16; i++) this.sub[i] = this.shadowMats[c * 16 + i];
       this.umat(p, 'uViewProj', this.sub);
+      /* Cull against this cascade's own box: the near cascade covers a few
+       * metres and would otherwise redraw the entire view distance into it. */
+      frustumFromMatrix(this.sub, this.shadowPlanes);
+      const casters = this.cullForShadow(list);
       this.u1f(p, 'uAlphaTest', 0);
-      this.drawSections(p, 'opaque', list);
+      this.drawSections(p, 'opaque', casters);
       this.u1f(p, 'uAlphaTest', 0.5);
       gl.disable(gl.CULL_FACE);
-      this.drawSections(p, 'cutout', list);
+      this.drawSections(p, 'cutout', casters);
       gl.enable(gl.CULL_FACE);
     }
     gl.cullFace(gl.BACK);
@@ -557,7 +582,7 @@ export class Renderer {
     const shadowsOn = !!(this.shadow && this.quality.shadows > 0);
     if (shadowsOn) {
       this.buildCascades(eye.x, eye.y, eye.z, fwd, aspect, env);
-      this.renderShadows(list);
+      this.renderShadows(this.casterScratch || (this.casterScratch = []));
     }
 
     /* ---- 2. scene ------------------------------------------------- */
