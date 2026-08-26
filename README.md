@@ -64,8 +64,20 @@ no libraries and no media files, same as everything else here. It is served at
 any of FitAI's storage. See [`backrooms/README.md`](backrooms/README.md).
 
 Its *code* does not, which is not the same as saying it cannot — see
-[Security](#security) below. All three apps here share one browser origin, and
+[Security](#security) below. All four apps here share one browser origin, and
 localStorage is scoped per origin, not per path.
+
+### Also in this repo: `work-hours/`
+
+`work-hours/` is a work-hours clock, unrelated to training: each employee sets
+an hourly wage, punches in in the morning, marks breaks, punches out, and the
+day's net hours and pay are counted live — with a history of shifts, weekly and
+monthly totals, manual fixes for forgotten punches, and CSV export. Hebrew,
+RTL, one file, no dependencies, storage on the device. It is served at
+`/work-hours/` and keeps to its own localStorage keys (`workclock.*`). Because
+it inlines its one script and one stylesheet, its policy names them by hash
+like the `dist/` build does — after editing the file, restamp the policy with
+`node tools/csp-hash.mjs work-hours/index.html`.
 
 ## Rest days and declared injuries
 
@@ -117,14 +129,14 @@ check.
 
 ## Security
 
-The three apps in this repo are served from one GitHub Pages origin —
-`/` , `/app/` and `/backrooms/` — and a browser origin is the security boundary,
-not a directory. They share one localStorage jar, and this app's share of it
-holds the vendor API keys under `fitai.key.*`. A scripting bug in any one of the
-three could read the other two's data, so hardening one of them alone would have
-been theatre.
+The four apps in this repo are served from one GitHub Pages origin —
+`/` , `/app/`, `/backrooms/` and `/work-hours/` — and a browser origin is the
+security boundary, not a directory. They share one localStorage jar, and this
+app's share of it holds the vendor API keys under `fitai.key.*`. A scripting bug
+in any one of the four could read the others' data, so hardening one of them
+alone would have been theatre.
 
-All three now carry a Content-Security-Policy with **`script-src 'self'` and no
+All four now carry a Content-Security-Policy with **`script-src 'self'` and no
 `'unsafe-inline'`**, which is the directive that decides whether HTML that
 reaches the DOM is markup or code. This app and the game needed nothing but the
 policy — no generated event handlers, no `eval`, and exactly one inline `style`
@@ -136,16 +148,18 @@ vendors this app actually calls and nothing else; the game's is `'none'`.
 The single-file builds in `dist/` inline their script and stylesheet, so they
 cannot use `'self'` and must not use `'unsafe-inline'`. `tools/build-single.js`
 names them **by hash** instead: exactly those two blocks run and nothing else,
-which also works from `file://`, where `'self'` means nothing.
+which also works from `file://`, where `'self'` means nothing. The work clock
+is a single file by construction, so its policy is hash-based the same way,
+restamped by `tools/csp-hash.mjs`.
 
 ```bash
 node tools/csp-check.mjs
 ```
 
-drives all three pages, requires each to raise no violations of its own, and
+drives all four pages, requires each to raise no violations of its own, and
 then tries to execute code the way an injection would — an inline handler, a
 `javascript:` URL, `eval`, and a remote script — and requires all four to fail.
-Currently 24 of 24.
+Currently 32 of 32.
 
 Two things this deliberately does not claim:
 
