@@ -1,0 +1,850 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0b0e13">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-waOye81mXoWyqXemPitd6OXv3mbnKI0R99SKGDfcusA='; style-src 'sha256-yOCOUnItGinvE3dsw2uKNE9McDOgOyN3EFZzHuSHpN0='; img-src data:; font-src 'none'; connect-src 'none'; media-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>שעון עבודה — מעקב שעות ושכר</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b0e13'/%3E%3Ccircle cx='32' cy='32' r='20' fill='none' stroke='%2334d399' stroke-width='5'/%3E%3Cpath d='M32 20v12l8 5' fill='none' stroke='%2334d399' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+:root{
+  --bg:#0b0e13; --panel:#141922; --panel-2:#1a2130; --line:rgba(255,255,255,.08);
+  --text:#eef2f7; --dim:#8b95a7; --faint:#5b6474;
+  --green:#34d399; --green-dark:#123527; --amber:#fbbf24; --amber-dark:#3a2f10;
+  --red:#f87171; --red-dark:#3a1717;
+  --radius:16px;
+}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html{height:100%}
+body{
+  min-height:100%; background:var(--bg); color:var(--text);
+  font-family:'Heebo','Segoe UI',system-ui,-apple-system,sans-serif;
+  font-size:16px; line-height:1.55;
+}
+.app{max-width:520px;margin:0 auto;min-height:100vh;display:flex;flex-direction:column}
+button{font:inherit;color:inherit;background:none;border:none;cursor:pointer;user-select:none}
+input,select{font:inherit;color:inherit}
+.ltr{direction:ltr;unicode-bidi:isolate;font-variant-numeric:tabular-nums}
+
+/* ---------- כותרת ---------- */
+.topbar{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:calc(14px + env(safe-area-inset-top)) 18px 12px;
+}
+.brand{display:flex;align-items:center;gap:10px}
+.brand svg{width:34px;height:34px;color:var(--green);flex:none}
+.brand h1{font-size:1.15rem;font-weight:900;letter-spacing:-.3px}
+.brand .tag{display:block;font-size:.72rem;color:var(--faint);margin-top:-4px}
+.emp-chip{
+  position:relative;display:flex;align-items:center;gap:6px;max-width:46%;
+  background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:7px 12px;
+}
+.emp-chip svg{width:15px;height:15px;color:var(--dim);flex:none}
+.emp-chip select{
+  appearance:none;-webkit-appearance:none;background:transparent;border:none;outline:none;
+  font-weight:700;font-size:.9rem;max-width:100%;text-overflow:ellipsis;cursor:pointer;padding-inline-end:14px;
+}
+.emp-chip::after{content:'';position:absolute;left:12px;top:50%;width:7px;height:7px;margin-top:-5px;
+  border-left:2px solid var(--dim);border-bottom:2px solid var(--dim);transform:rotate(-45deg);pointer-events:none}
+.emp-chip.hidden{display:none}
+
+/* ---------- מבנה ---------- */
+main{flex:1;padding:4px 16px calc(96px + env(safe-area-inset-bottom))}
+.view{display:none;animation:fade .25s ease-out}
+body[data-view="clock"] #view-clock,
+body[data-view="history"] #view-history,
+body[data-view="employees"] #view-employees{display:block}
+@keyframes fade{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+h2{font-size:1.05rem;font-weight:900;margin:14px 4px 10px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px;margin-bottom:14px}
+
+/* ---------- מסך השעון ---------- */
+.status-card{text-align:center;padding:22px 18px}
+.status-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
+.badge{display:inline-flex;align-items:center;gap:7px;font-size:.82rem;font-weight:700;
+  padding:5px 12px;border-radius:999px;background:var(--panel-2);color:var(--dim)}
+.badge .dot{width:8px;height:8px;border-radius:50%;background:var(--faint)}
+.badge.on{color:var(--green);background:var(--green-dark)}
+.badge.on .dot{background:var(--green);animation:pulse 1.6s infinite}
+.badge.brk{color:var(--amber);background:var(--amber-dark)}
+.badge.brk .dot{background:var(--amber);animation:pulse 1.6s infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+.rate-chip{display:inline-flex;align-items:center;gap:6px;font-size:.8rem;font-weight:700;color:var(--dim);
+  background:var(--panel-2);border:1px solid var(--line);border-radius:999px;padding:5px 11px}
+.rate-chip svg{width:12px;height:12px}
+.rate-chip:active{transform:scale(.97)}
+.since{font-size:.82rem;color:var(--faint);min-height:1.3em;margin-top:6px}
+.timer{font-size:3.2rem;font-weight:900;letter-spacing:-1px;line-height:1.1;margin-top:8px}
+.timer.off{color:var(--faint)}
+.timer.break{color:var(--amber)}
+.pay-big{font-size:1.5rem;font-weight:900;color:var(--green);margin-top:2px}
+.pay-big.off{color:var(--faint)}
+.sub{font-size:.85rem;color:var(--dim);margin-top:6px;min-height:1.4em}
+.actions{display:flex;flex-direction:column;gap:10px;margin:6px 0 14px}
+.btn{
+  display:flex;align-items:center;justify-content:center;gap:10px;width:100%;
+  border-radius:14px;padding:16px;font-size:1.05rem;font-weight:900;border:1px solid transparent;
+  transition:transform .06s ease,filter .15s ease;
+}
+.btn:active{transform:scale(.985);filter:brightness(1.12)}
+.btn svg{width:20px;height:20px;flex:none}
+.btn.green{background:var(--green);color:#04150d}
+.btn.amber{background:var(--amber);color:#221800}
+.btn.red-o{background:transparent;border-color:rgba(248,113,113,.45);color:var(--red)}
+.btn.ghost{background:var(--panel);border-color:var(--line);color:var(--text);font-weight:700;font-size:.95rem;padding:13px}
+.btn:disabled{opacity:.45;pointer-events:none}
+.linkbtn{display:block;margin:0 auto 8px;font-size:.82rem;color:var(--faint);text-decoration:underline;text-underline-offset:3px}
+.warn-banner{
+  display:flex;gap:10px;align-items:flex-start;background:var(--amber-dark);border:1px solid rgba(251,191,36,.4);
+  color:#fde68a;border-radius:var(--radius);padding:13px 15px;font-size:.86rem;margin-bottom:14px;
+}
+.warn-banner b{display:block}
+.err-banner{background:var(--red-dark);border:1px solid rgba(248,113,113,.4);color:#fecaca;
+  border-radius:var(--radius);padding:12px 15px;font-size:.85rem;margin-bottom:14px}
+
+/* ציר הזמן של היום */
+.timeline .tl-row{display:flex;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid var(--line)}
+.timeline .tl-row:last-child{border-bottom:none}
+.tl-ico{width:32px;height:32px;border-radius:10px;display:flex;align-items:center;justify-content:center;flex:none;background:var(--panel-2)}
+.tl-ico svg{width:16px;height:16px}
+.tl-ico.in{color:var(--green);background:var(--green-dark)}
+.tl-ico.brk{color:var(--amber);background:var(--amber-dark)}
+.tl-ico.out{color:var(--red);background:var(--red-dark)}
+.tl-main{flex:1;min-width:0}
+.tl-title{font-weight:700;font-size:.92rem}
+.tl-sub{font-size:.8rem;color:var(--dim)}
+.tl-end{font-weight:900;font-size:.95rem;text-align:left}
+.tl-end .pay{display:block;font-size:.78rem;color:var(--green);font-weight:700}
+.tl-btn{width:100%;text-align:start}
+
+/* ---------- מסך פתיחה ---------- */
+.welcome{text-align:center;padding:34px 22px;margin-top:24px}
+.welcome .wel-ico{width:72px;height:72px;margin:0 auto 14px;border-radius:22px;background:var(--green-dark);
+  display:flex;align-items:center;justify-content:center;color:var(--green)}
+.welcome .wel-ico svg{width:38px;height:38px}
+.welcome h2{font-size:1.3rem;margin:0 0 8px}
+.welcome p{color:var(--dim);font-size:.92rem;margin-bottom:20px}
+
+/* ---------- היסטוריה ---------- */
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px}
+.tile .t-label{font-size:.78rem;color:var(--dim);font-weight:700}
+.tile .t-hours{display:block;font-size:1.45rem;font-weight:900;margin-top:2px}
+.tile .t-pay{font-size:.88rem;color:var(--green);font-weight:700}
+.hist-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px}
+.month-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin:18px 4px 8px}
+.month-head b{font-size:.95rem}
+.month-head span{font-size:.78rem;color:var(--dim)}
+.shift-row{
+  display:flex;align-items:center;gap:12px;width:100%;text-align:start;
+  background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+  padding:13px 15px;margin-bottom:8px;transition:transform .06s;
+}
+.shift-row:active{transform:scale(.99)}
+.sr-main{flex:1;min-width:0}
+.sr-date{font-weight:700;font-size:.92rem}
+.sr-times{font-size:.8rem;color:var(--dim)}
+.sr-left{text-align:left}
+.sr-hours{font-weight:900;font-size:1.05rem}
+.sr-pay{font-size:.8rem;color:var(--green);font-weight:700}
+.empty{color:var(--faint);text-align:center;padding:30px 18px;font-size:.9rem}
+.hint{text-align:center;color:var(--faint);font-size:.78rem;margin-top:10px}
+
+/* ---------- עובדים ---------- */
+.emp-card{display:flex;align-items:center;gap:13px;padding:15px}
+.avatar{width:46px;height:46px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;
+  background:var(--green-dark);color:var(--green);font-weight:900;font-size:1.2rem}
+.emp-main{flex:1;min-width:0}
+.emp-name{font-weight:900;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mini-badge{font-size:.68rem;font-weight:700;padding:2px 8px;border-radius:999px}
+.mini-badge.on{color:var(--green);background:var(--green-dark)}
+.mini-badge.brk{color:var(--amber);background:var(--amber-dark)}
+.mini-badge.sel{color:var(--dim);background:var(--panel-2)}
+.emp-sub{font-size:.8rem;color:var(--dim)}
+.emp-actions{display:flex;gap:6px}
+.icon-btn{width:38px;height:38px;border-radius:12px;background:var(--panel-2);border:1px solid var(--line);
+  display:flex;align-items:center;justify-content:center;color:var(--dim)}
+.icon-btn svg{width:16px;height:16px}
+.icon-btn:active{transform:scale(.94)}
+.icon-btn.danger{color:var(--red)}
+
+/* ---------- טאבים ---------- */
+.tabbar{
+  position:fixed;bottom:0;left:0;right:0;z-index:20;
+  background:rgba(11,14,19,.88);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+  border-top:1px solid var(--line);
+}
+.tabbar-inner{max-width:520px;margin:0 auto;display:grid;grid-template-columns:1fr 1fr 1fr;
+  padding:8px 10px calc(8px + env(safe-area-inset-bottom))}
+.tab{display:flex;flex-direction:column;align-items:center;gap:3px;padding:6px;border-radius:12px;
+  color:var(--faint);font-size:.7rem;font-weight:700}
+.tab svg{width:22px;height:22px}
+body[data-view="clock"] .tab[data-view="clock"],
+body[data-view="history"] .tab[data-view="history"],
+body[data-view="employees"] .tab[data-view="employees"]{color:var(--green)}
+
+/* ---------- דיאלוגים ---------- */
+dialog{
+  border:1px solid var(--line);border-radius:20px;background:var(--panel);color:var(--text);
+  width:min(92vw,400px);padding:22px;margin:auto;
+}
+dialog::backdrop{background:rgba(0,0,0,.6);backdrop-filter:blur(3px)}
+dialog h3{font-size:1.1rem;font-weight:900;margin-bottom:14px}
+.field{margin-bottom:13px}
+.field label{display:block;font-size:.8rem;font-weight:700;color:var(--dim);margin-bottom:5px}
+.field input{
+  width:100%;background:var(--bg);border:1px solid var(--line);border-radius:12px;
+  padding:11px 13px;outline:none;font-size:1rem;
+}
+.field input:focus{border-color:var(--green)}
+.field-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.form-err{color:var(--red);font-size:.82rem;min-height:1.2em;margin-bottom:6px}
+.form-preview{font-size:.85rem;color:var(--dim);background:var(--bg);border-radius:12px;padding:10px 13px;margin-bottom:12px}
+.form-preview b{color:var(--green)}
+.dlg-btns{display:flex;gap:10px;margin-top:6px}
+.dlg-btns .btn{padding:12px;font-size:.95rem}
+.dlg-btns .cancel{background:var(--panel-2);color:var(--dim);font-weight:700}
+.btn.danger{background:var(--red);color:#210606}
+.del-link{display:block;margin:14px auto 0;font-size:.82rem;color:var(--red);text-decoration:underline;text-underline-offset:3px}
+.confirm-text{color:var(--dim);font-size:.92rem;margin-bottom:16px}
+.mt{margin-top:14px}
+.noscript-msg{padding:24px;text-align:center}
+
+@media (min-width:560px){
+  body{padding:0 12px}
+  .app{border-inline:1px solid var(--line)}
+}
+</style>
+</head>
+<body data-view="clock">
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2"/><path d="M9 2h6"/><path d="M12 2v3"/></svg>
+      <div><h1>שעון עבודה</h1><span class="tag">מעקב שעות ושכר</span></div>
+    </div>
+    <label class="emp-chip hidden" id="emp-chip">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20c.8-3.3 3.9-5 7.5-5s6.7 1.7 7.5 5"/></svg>
+      <select id="emp-select" aria-label="בחירת עובד"></select>
+    </label>
+  </header>
+  <main>
+    <section id="view-clock" class="view"></section>
+    <section id="view-history" class="view"></section>
+    <section id="view-employees" class="view"></section>
+  </main>
+</div>
+
+<nav class="tabbar">
+  <div class="tabbar-inner">
+    <button class="tab" data-act="tab" data-view="clock">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      שעון
+    </button>
+    <button class="tab" data-act="tab" data-view="history">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/></svg>
+      היסטוריה
+    </button>
+    <button class="tab" data-act="tab" data-view="employees">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.7-3 3.4-4.8 6.5-4.8s5.8 1.8 6.5 4.8"/><circle cx="17.5" cy="9.5" r="2.5"/><path d="M17.5 14.7c2.4.4 4 1.9 4.5 4.3"/></svg>
+      עובדים
+    </button>
+  </div>
+</nav>
+
+<!-- עובד: הוספה / עריכה -->
+<dialog id="dlg-emp">
+  <form id="form-emp" novalidate>
+    <h3 id="emp-dlg-title">עובד חדש</h3>
+    <div class="field">
+      <label for="emp-name">שם</label>
+      <input id="emp-name" type="text" autocomplete="off" maxlength="40" placeholder="למשל: יעל">
+    </div>
+    <div class="field">
+      <label for="emp-rate">שכר לשעה (₪)</label>
+      <input id="emp-rate" type="number" inputmode="decimal" min="1" max="9999" step="0.01" placeholder="למשל: 45">
+    </div>
+    <div class="form-err" id="emp-err"></div>
+    <div class="dlg-btns">
+      <button type="button" class="btn cancel" data-close="dlg-emp">ביטול</button>
+      <button type="submit" class="btn green">שמירה</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- משמרת: עריכה / הוספה ידנית -->
+<dialog id="dlg-shift">
+  <form id="form-shift" novalidate>
+    <h3 id="shift-dlg-title">עריכת משמרת</h3>
+    <div class="field">
+      <label for="sh-date">תאריך</label>
+      <input id="sh-date" type="date" required>
+    </div>
+    <div class="field-row">
+      <div class="field">
+        <label for="sh-start">שעת כניסה</label>
+        <input id="sh-start" type="time" required>
+      </div>
+      <div class="field">
+        <label for="sh-end">שעת יציאה</label>
+        <input id="sh-end" type="time" required>
+      </div>
+    </div>
+    <div class="field-row">
+      <div class="field">
+        <label for="sh-break">הפסקות (דקות)</label>
+        <input id="sh-break" type="number" inputmode="numeric" min="0" max="1440" step="1" value="0">
+      </div>
+      <div class="field">
+        <label for="sh-rate">שכר לשעה (₪)</label>
+        <input id="sh-rate" type="number" inputmode="decimal" min="1" max="9999" step="0.01">
+      </div>
+    </div>
+    <div class="form-preview" id="shift-preview"></div>
+    <div class="form-err" id="shift-err"></div>
+    <div class="dlg-btns">
+      <button type="button" class="btn cancel" data-close="dlg-shift">ביטול</button>
+      <button type="submit" class="btn green">שמירה</button>
+    </div>
+    <button type="button" class="del-link" id="shift-delete" hidden>מחיקת המשמרת הזו</button>
+  </form>
+</dialog>
+
+<!-- אישור -->
+<dialog id="dlg-confirm">
+  <h3 id="confirm-title"></h3>
+  <p id="confirm-msg" class="confirm-text"></p>
+  <div class="dlg-btns">
+    <button type="button" class="btn cancel" data-close="dlg-confirm">ביטול</button>
+    <button type="button" class="btn green" id="confirm-ok">אישור</button>
+  </div>
+</dialog>
+
+<noscript><p class="noscript-msg">האפליקציה דורשת JavaScript.</p></noscript>
+
+<script>
+'use strict';
+/* ================= בסיס ================= */
+const $ = s => document.querySelector(s);
+const pad = n => String(n).padStart(2, '0');
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const HOUR = 3600000, DAY = 86400000;
+const LONG_SHIFT_MS = 16 * HOUR;
+
+const LS_KEY = 'workclock.v1';
+let saveFailed = false;
+
+function load() {
+  try {
+    const raw = localStorage.getItem(LS_KEY);
+    if (raw) {
+      const d = JSON.parse(raw);
+      if (d && Array.isArray(d.employees)) {
+        d.active = d.active || {};
+        d.shifts = d.shifts || {};
+        if (!d.employees.some(e => e.id === d.currentId)) d.currentId = d.employees[0] ? d.employees[0].id : null;
+        return d;
+      }
+    }
+  } catch (e) {}
+  return { employees: [], currentId: null, active: {}, shifts: {} };
+}
+let db = load();
+
+function save() {
+  try { localStorage.setItem(LS_KEY, JSON.stringify(db)); saveFailed = false; }
+  catch (e) { saveFailed = true; }
+  renderAll();
+}
+
+const cur = () => db.employees.find(e => e.id === db.currentId) || null;
+const activeOf = id => db.active[id] || null;
+const shiftsOf = id => db.shifts[id] || (db.shifts[id] = []);
+function statusOf(a) { return !a ? 'off' : (a.breaks.some(b => !b.end) ? 'break' : 'working'); }
+
+function calcActive(a, now) {
+  const end = now == null ? Date.now() : now;
+  let breakMs = 0;
+  for (const b of a.breaks) breakMs += Math.max(0, (b.end == null ? end : b.end) - b.start);
+  const gross = Math.max(0, end - a.start);
+  const net = Math.max(0, gross - breakMs);
+  return { gross, breakMs, net };
+}
+const netOf = s => Math.max(0, (s.end - s.start) - s.breakMs);
+const payOf = (netMs, rate) => netMs / HOUR * rate;
+
+/* ================= פורמט ================= */
+const NIS = new Intl.NumberFormat('he-IL', { style: 'currency', currency: 'ILS', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const NIS0 = new Intl.NumberFormat('he-IL', { style: 'currency', currency: 'ILS', maximumFractionDigits: 0 });
+const fmtMoney = v => NIS.format(v);
+const fmtMoney0 = v => NIS0.format(v);
+const fmtRate = r => (Math.round(r * 100) / 100).toLocaleString('he-IL');
+const DAYS = ['ראשון','שני','שלישי','רביעי','חמישי','שישי','שבת'];
+const MONTHS = ['ינואר','פברואר','מרץ','אפריל','מאי','יוני','יולי','אוגוסט','ספטמבר','אוקטובר','נובמבר','דצמבר'];
+
+function fmtDur(ms, withSec) {
+  const t = Math.floor(Math.max(0, ms) / 1000);
+  const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
+  return withSec ? `${h}:${pad(m)}:${pad(s)}` : `${h}:${pad(m)}`;
+}
+const fmtClock = ts => { const d = new Date(ts); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const fmtDate = ts => { const d = new Date(ts); return `יום ${DAYS[d.getDay()]}, ${d.getDate()} ב${MONTHS[d.getMonth()]}`; };
+const dateVal = ts => { const d = new Date(ts); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; };
+const timeVal = ts => fmtClock(ts);
+function dayStart(ts) { const d = new Date(ts); d.setHours(0,0,0,0); return d.getTime(); }
+function weekStart(ts) { const d = new Date(ts); d.setHours(0,0,0,0); d.setDate(d.getDate() - d.getDay()); return d.getTime(); }
+function monthStart(ts) { const d = new Date(ts); return new Date(d.getFullYear(), d.getMonth(), 1).getTime(); }
+
+/* ================= אייקונים ================= */
+const I = {
+  play:  '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.53.85l10.2-6.5a1 1 0 0 0 0-1.7L9.53 4.65A1 1 0 0 0 8 5.5z"/></svg>',
+  stop:  '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>',
+  coffee:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 9h11v5a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5V9z"/><path d="M16 10h1.5a2.5 2.5 0 0 1 0 5H16"/><path d="M8 5.5c0-1 .8-1 .8-2M12 5.5c0-1 .8-1 .8-2"/></svg>',
+  inArr: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>',
+  outArr:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21V9"/><path d="m7 14 5-5 5 5"/><path d="M5 3h14"/></svg>',
+  plus:  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  pencil:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 20 .9-3.6L15.6 5.7a2.1 2.1 0 0 1 3 3L7.9 19.4 4 20z"/></svg>',
+  trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="m6 7 1 13a1 1 0 0 0 1 .9h8a1 1 0 0 0 1-.9L18 7"/></svg>',
+  dl:    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v10m0 0-4-4m4 4 4-4"/><path d="M5 19h14"/></svg>',
+  check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 13 4 4L19 7"/></svg>',
+  clockBig:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2"/><path d="M9 2h6"/></svg>'
+};
+
+/* ================= פעולות שעון ================= */
+function clockIn() {
+  const e = cur(); if (!e || activeOf(e.id)) return;
+  db.active[e.id] = { start: Date.now(), breaks: [] };
+  save();
+}
+function startBreak() {
+  const e = cur(); const a = e && activeOf(e.id);
+  if (!a || statusOf(a) !== 'working') return;
+  a.breaks.push({ start: Date.now(), end: null });
+  save();
+}
+function endBreak() {
+  const e = cur(); const a = e && activeOf(e.id);
+  if (!a) return;
+  const b = a.breaks.find(x => !x.end);
+  if (!b) return;
+  b.end = Date.now();
+  save();
+}
+async function clockOut() {
+  const e = cur(); const a = e && activeOf(e.id);
+  if (!a) return;
+  const now = Date.now();
+  const c = calcActive(a, now);
+  const ok = await confirmDlg('סיום יום עבודה',
+    `לסגור את המשמרת? נרשמו ${fmtDur(c.net)} שעות נטו — ${fmtMoney(payOf(c.net, e.rate))}.`,
+    'סיום משמרת');
+  if (!ok) return;
+  shiftsOf(e.id).push({ id: uid(), start: a.start, end: now, breakMs: c.breakMs, rate: e.rate });
+  delete db.active[e.id];
+  save();
+}
+async function cancelShift() {
+  const e = cur(); if (!e || !activeOf(e.id)) return;
+  const ok = await confirmDlg('ביטול משמרת', 'למחוק את המשמרת הנוכחית בלי לשמור אותה?', 'כן, ביטול', true);
+  if (!ok) return;
+  delete db.active[e.id];
+  save();
+}
+
+/* ================= דיאלוג אישור ================= */
+let confirmResolve = null;
+function confirmDlg(title, msg, okLabel, danger) {
+  $('#confirm-title').textContent = title;
+  $('#confirm-msg').textContent = msg;
+  const okBtn = $('#confirm-ok');
+  okBtn.textContent = okLabel || 'אישור';
+  okBtn.className = 'btn ' + (danger ? 'danger' : 'green');
+  const dlg = $('#dlg-confirm');
+  dlg.returnValue = '';
+  dlg.showModal();
+  return new Promise(res => { confirmResolve = res; });
+}
+$('#confirm-ok').addEventListener('click', () => $('#dlg-confirm').close('ok'));
+$('#dlg-confirm').addEventListener('close', () => {
+  const r = confirmResolve; confirmResolve = null;
+  if (r) r($('#dlg-confirm').returnValue === 'ok');
+});
+
+/* ================= דיאלוג עובד ================= */
+let empEditId = null;
+function openEmpDlg(id) {
+  empEditId = id || null;
+  const e = id ? db.employees.find(x => x.id === id) : null;
+  $('#emp-dlg-title').textContent = e ? 'עריכת עובד' : 'עובד חדש';
+  $('#emp-name').value = e ? e.name : '';
+  $('#emp-rate').value = e ? e.rate : '';
+  $('#emp-err').textContent = '';
+  $('#dlg-emp').showModal();
+  setTimeout(() => $('#emp-name').focus(), 50);
+}
+$('#form-emp').addEventListener('submit', ev => {
+  ev.preventDefault();
+  const name = $('#emp-name').value.trim();
+  const rate = parseFloat($('#emp-rate').value);
+  if (!name) { $('#emp-err').textContent = 'צריך למלא שם.'; return; }
+  if (!(rate > 0) || rate > 9999) { $('#emp-err').textContent = 'צריך למלא שכר לשעה תקין (מספר גדול מ־0).'; return; }
+  if (empEditId) {
+    const e = db.employees.find(x => x.id === empEditId);
+    if (e) { e.name = name; e.rate = rate; }
+  } else {
+    const e = { id: uid(), name, rate };
+    db.employees.push(e);
+    db.currentId = e.id;
+  }
+  $('#dlg-emp').close();
+  save();
+});
+
+async function deleteEmployee(id) {
+  const e = db.employees.find(x => x.id === id); if (!e) return;
+  const n = shiftsOf(id).length;
+  const ok = await confirmDlg('מחיקת עובד',
+    `למחוק את ${e.name}? ${n ? `כל ${n} המשמרות השמורות יימחקו גם.` : 'הפעולה אינה הפיכה.'}`,
+    'מחיקה', true);
+  if (!ok) return;
+  db.employees = db.employees.filter(x => x.id !== id);
+  delete db.active[id];
+  delete db.shifts[id];
+  if (db.currentId === id) db.currentId = db.employees[0] ? db.employees[0].id : null;
+  save();
+}
+
+/* ================= דיאלוג משמרת (עריכה / הוספה ידנית) ================= */
+let shiftEditId = null; // null = הוספה ידנית
+function openShiftDlg(shiftId) {
+  const e = cur(); if (!e) return;
+  shiftEditId = shiftId || null;
+  const s = shiftId ? shiftsOf(e.id).find(x => x.id === shiftId) : null;
+  $('#shift-dlg-title').textContent = s ? 'עריכת משמרת' : 'הוספת משמרת ידנית';
+  const now = Date.now();
+  $('#sh-date').value  = dateVal(s ? s.start : now);
+  $('#sh-start').value = s ? timeVal(s.start) : '09:00';
+  $('#sh-end').value   = s ? timeVal(s.end) : '17:00';
+  $('#sh-break').value = s ? Math.round(s.breakMs / 60000) : 0;
+  $('#sh-rate').value  = s ? s.rate : e.rate;
+  $('#shift-err').textContent = '';
+  $('#shift-delete').hidden = !s;
+  updateShiftPreview();
+  $('#dlg-shift').showModal();
+}
+function readShiftForm() {
+  const date = $('#sh-date').value, st = $('#sh-start').value, en = $('#sh-end').value;
+  const brMin = parseInt($('#sh-break').value || '0', 10);
+  const rate = parseFloat($('#sh-rate').value);
+  if (!date || !st || !en) return { err: 'צריך למלא תאריך ושעות.' };
+  if (!(rate > 0) || rate > 9999) return { err: 'שכר לשעה לא תקין.' };
+  if (!(brMin >= 0)) return { err: 'דקות הפסקה לא תקינות.' };
+  const start = new Date(date + 'T' + st).getTime();
+  let end = new Date(date + 'T' + en).getTime();
+  if (isNaN(start) || isNaN(end)) return { err: 'תאריך או שעה לא תקינים.' };
+  if (end === start) return { err: 'שעת היציאה זהה לשעת הכניסה.' };
+  if (end < start) end += DAY; // משמרת שחוצה חצות
+  const breakMs = brMin * 60000;
+  if (breakMs >= end - start) return { err: 'ההפסקות ארוכות מהמשמרת כולה.' };
+  return { start, end, breakMs, rate };
+}
+function updateShiftPreview() {
+  const f = readShiftForm();
+  const el = $('#shift-preview');
+  if (f.err) { el.innerHTML = '&nbsp;'; return; }
+  const net = (f.end - f.start) - f.breakMs;
+  const cross = f.end - f.start > 0 && dayStart(f.end) > dayStart(f.start) ? ' (נגמרת ביום שאחרי)' : '';
+  el.innerHTML = `נטו <b>${fmtDur(net)}</b> שעות · שכר <b>${fmtMoney(payOf(net, f.rate))}</b>${cross}`;
+}
+$('#form-shift').addEventListener('input', updateShiftPreview);
+$('#form-shift').addEventListener('submit', ev => {
+  ev.preventDefault();
+  const e = cur(); if (!e) return;
+  const f = readShiftForm();
+  if (f.err) { $('#shift-err').textContent = f.err; return; }
+  if (shiftEditId) {
+    const s = shiftsOf(e.id).find(x => x.id === shiftEditId);
+    if (s) { s.start = f.start; s.end = f.end; s.breakMs = f.breakMs; s.rate = f.rate; }
+  } else {
+    shiftsOf(e.id).push({ id: uid(), start: f.start, end: f.end, breakMs: f.breakMs, rate: f.rate });
+  }
+  $('#dlg-shift').close();
+  save();
+});
+$('#shift-delete').addEventListener('click', async () => {
+  const e = cur(); if (!e || !shiftEditId) return;
+  $('#dlg-shift').close();
+  const ok = await confirmDlg('מחיקת משמרת', 'למחוק את המשמרת הזו מההיסטוריה?', 'מחיקה', true);
+  if (!ok) return;
+  db.shifts[e.id] = shiftsOf(e.id).filter(x => x.id !== shiftEditId);
+  shiftEditId = null;
+  save();
+});
+
+/* ================= ייצוא CSV ================= */
+function exportCSV() {
+  const e = cur(); if (!e) return;
+  const list = [...shiftsOf(e.id)].sort((a, b) => a.start - b.start);
+  if (!list.length) return;
+  const rows = [['עובד','תאריך','יום','כניסה','יציאה','הפסקות (דקות)','שעות נטו','שכר לשעה (₪)','שכר (₪)']];
+  let totNet = 0, totPay = 0;
+  for (const s of list) {
+    const net = netOf(s), pay = payOf(net, s.rate);
+    totNet += net; totPay += pay;
+    rows.push([e.name, dateVal(s.start), DAYS[new Date(s.start).getDay()], fmtClock(s.start), fmtClock(s.end),
+      Math.round(s.breakMs / 60000), (net / HOUR).toFixed(2), s.rate, pay.toFixed(2)]);
+  }
+  rows.push([e.name, 'סה״כ', '', '', '', '', (totNet / HOUR).toFixed(2), '', totPay.toFixed(2)]);
+  const csv = '\uFEFF' + rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = `שעות-עבודה-${e.name}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+/* ================= רינדור ================= */
+function renderAll() { renderHeader(); renderClock(); renderHistory(); renderEmployees(); }
+
+function renderHeader() {
+  const chip = $('#emp-chip'), sel = $('#emp-select');
+  if (!db.employees.length) { chip.classList.add('hidden'); return; }
+  chip.classList.remove('hidden');
+  sel.innerHTML = db.employees.map(e =>
+    `<option value="${e.id}"${e.id === db.currentId ? ' selected' : ''}>${esc(e.name)}</option>`).join('');
+}
+
+let longShiftShown = false;
+function renderClock() {
+  const v = $('#view-clock');
+  const e = cur();
+  if (!e) {
+    v.innerHTML = `
+      <div class="card welcome">
+        <div class="wel-ico">${I.clockBig}</div>
+        <h2>ברוכים הבאים!</h2>
+        <p>מוסיפים עובד עם שכר לשעה, מחתימים כניסה בבוקר, מסמנים הפסקות, ובסוף היום רואים בדיוק כמה שעות עבדתם — וכמה הרווחתם.</p>
+        <button class="btn green" data-act="add-emp">${I.plus} הוספת עובד ראשון</button>
+      </div>`;
+    return;
+  }
+  const a = activeOf(e.id);
+  const st = statusOf(a);
+  const now = Date.now();
+
+  const banners = [];
+  if (saveFailed) banners.push(`<div class="err-banner">לא הצלחנו לשמור נתונים בדפדפן הזה (אולי גלישה פרטית?) — הנתונים יאבדו בסגירת הדף.</div>`);
+  longShiftShown = !!(a && now - a.start > LONG_SHIFT_MS);
+  if (longShiftShown) banners.push(`<div class="warn-banner"><div><b>שכחת לצאת?</b>המשמרת פועלת כבר יותר מ־16 שעות. אפשר לסיים אותה עכשיו ולתקן את שעת היציאה דרך מסך ההיסטוריה.</div></div>`);
+
+  const badge = st === 'working' ? `<span class="badge on"><i class="dot"></i>במשמרת</span>`
+              : st === 'break'   ? `<span class="badge brk"><i class="dot"></i>בהפסקה</span>`
+              :                    `<span class="badge off"><i class="dot"></i>מחוץ למשמרת</span>`;
+
+  // כשאין משמרת פעילה — מציגים את הסיכום של היום
+  const todayShifts = shiftsOf(e.id).filter(s => dayStart(s.start) === dayStart(now));
+  let timerMs = 0, payV = 0, subHTML = '&nbsp;', sinceHTML = '&nbsp;';
+  if (a) {
+    const c = calcActive(a, now);
+    timerMs = c.net; payV = payOf(c.net, e.rate);
+    subHTML = `ברוטו ${fmtDur(c.gross)} · הפסקות ${fmtDur(c.breakMs)}`;
+    const dd = Math.round((dayStart(now) - dayStart(a.start)) / DAY);
+    sinceHTML = `כניסה ${dd === 0 ? '' : dd === 1 ? 'אתמול ' : `ב־${new Date(a.start).getDate()} ב${MONTHS[new Date(a.start).getMonth()]} `}בשעה <span class="ltr">${fmtClock(a.start)}</span>`;
+  } else if (todayShifts.length) {
+    timerMs = todayShifts.reduce((t, s) => t + netOf(s), 0);
+    payV = todayShifts.reduce((t, s) => t + payOf(netOf(s), s.rate), 0);
+    subHTML = `סה״כ היום · ${todayShifts.length === 1 ? 'משמרת אחת' : todayShifts.length + ' משמרות'} שהסתיימו`;
+  }
+
+  let actions = '';
+  if (st === 'off') {
+    actions = `<button class="btn green" data-act="clock-in">${I.play} כניסה לעבודה</button>`;
+  } else if (st === 'working') {
+    actions = `<button class="btn amber" data-act="break">${I.coffee} יציאה להפסקה</button>
+               <button class="btn red-o" data-act="clock-out">${I.stop} סיום יום עבודה</button>`;
+  } else {
+    actions = `<button class="btn green" data-act="resume">${I.play} חזרה לעבודה</button>
+               <button class="btn red-o" data-act="clock-out">${I.stop} סיום יום עבודה</button>`;
+  }
+
+  // ציר הזמן של היום
+  let timeline = '';
+  if (a) {
+    const items = [`<div class="tl-row"><div class="tl-ico in">${I.inArr}</div><div class="tl-main"><div class="tl-title">כניסה לעבודה</div></div><div class="tl-end ltr">${fmtClock(a.start)}</div></div>`];
+    a.breaks.forEach((b, i) => {
+      const dur = (b.end == null ? now : b.end) - b.start;
+      const range = b.end == null ? `${fmtClock(b.start)} ← עכשיו` : `<span class="ltr">${fmtClock(b.start)}–${fmtClock(b.end)}</span>`;
+      items.push(`<div class="tl-row"><div class="tl-ico brk">${I.coffee}</div><div class="tl-main"><div class="tl-title">הפסקה ${a.breaks.length > 1 ? i + 1 : ''}</div><div class="tl-sub">${range}</div></div><div class="tl-end ltr"${b.end == null ? ' id="tl-open"' : ''}>${fmtDur(dur)}</div></div>`);
+    });
+    timeline = `<h2>היום</h2><div class="card timeline">${items.join('')}</div>`;
+  } else if (todayShifts.length) {
+    const items = todayShifts.map(s => {
+      const net = netOf(s);
+      return `<button class="tl-row tl-btn" data-act="edit-shift" data-id="${s.id}">
+        <div class="tl-ico out">${I.check}</div>
+        <div class="tl-main"><div class="tl-title">משמרת שהסתיימה</div>
+        <div class="tl-sub"><span class="ltr">${fmtClock(s.start)}–${fmtClock(s.end)}</span>${s.breakMs ? ` · הפסקות ${fmtDur(s.breakMs)}` : ''}</div></div>
+        <div class="tl-end"><span class="ltr">${fmtDur(net)}</span><span class="pay">${fmtMoney(payOf(net, s.rate))}</span></div>
+      </button>`;
+    });
+    timeline = `<h2>היום</h2><div class="card timeline">${items.join('')}</div>`;
+  }
+
+  v.innerHTML = `
+    ${banners.join('')}
+    <div class="card status-card">
+      <div class="status-top">
+        ${badge}
+        <button class="rate-chip" data-act="edit-emp" data-id="${e.id}">₪${fmtRate(e.rate)} לשעה ${I.pencil}</button>
+      </div>
+      <div class="since">${sinceHTML}</div>
+      <div class="timer ${st === 'off' && !timerMs ? 'off' : st === 'break' ? 'break' : ''}"><span class="ltr" id="live-net">${fmtDur(timerMs, true)}</span></div>
+      <div class="pay-big ${st === 'off' && !payV ? 'off' : ''}" id="live-pay">${fmtMoney(payV)}</div>
+      <div class="sub" id="live-sub">${subHTML}</div>
+    </div>
+    <div class="actions">${actions}</div>
+    ${a ? `<button class="linkbtn" data-act="cancel-shift">ביטול המשמרת הנוכחית בלי לשמור</button>` : ''}
+    ${timeline}`;
+}
+
+function renderHistory() {
+  const v = $('#view-history');
+  const e = cur();
+  if (!e) { v.innerHTML = `<div class="empty">מוסיפים עובד במסך "עובדים" — וההיסטוריה תופיע כאן.</div>`; return; }
+  const list = [...shiftsOf(e.id)].sort((a, b) => b.start - a.start);
+  const now = Date.now();
+  const ws = weekStart(now), ms = monthStart(now);
+  const sum = arr => arr.reduce((t, s) => ({ net: t.net + netOf(s), pay: t.pay + payOf(netOf(s), s.rate) }), { net: 0, pay: 0 });
+  const wk = sum(list.filter(s => s.start >= ws));
+  const mo = sum(list.filter(s => s.start >= ms));
+
+  let html = `
+    <h2>היסטוריה — ${esc(e.name)}</h2>
+    <div class="tiles">
+      <div class="tile"><span class="t-label">השבוע</span><span class="t-hours ltr">${fmtDur(wk.net)}</span><span class="t-pay">${fmtMoney0(wk.pay)}</span></div>
+      <div class="tile"><span class="t-label">${MONTHS[new Date(now).getMonth()]}</span><span class="t-hours ltr">${fmtDur(mo.net)}</span><span class="t-pay">${fmtMoney0(mo.pay)}</span></div>
+    </div>
+    <div class="hist-actions">
+      <button class="btn ghost" data-act="manual-shift">${I.plus} משמרת ידנית</button>
+      <button class="btn ghost" data-act="export" ${list.length ? '' : 'disabled'}>${I.dl} ייצוא CSV</button>
+    </div>`;
+
+  if (!list.length) {
+    html += `<div class="empty">עוד אין משמרות שמורות.<br>אחרי "סיום יום עבודה" הראשון הן יופיעו כאן.</div>`;
+  } else {
+    let curKey = '';
+    for (const s of list) {
+      const d = new Date(s.start);
+      const key = `${d.getFullYear()}-${d.getMonth()}`;
+      if (key !== curKey) {
+        curKey = key;
+        const inMonth = list.filter(x => { const xd = new Date(x.start); return xd.getFullYear() === d.getFullYear() && xd.getMonth() === d.getMonth(); });
+        const t = sum(inMonth);
+        html += `<div class="month-head"><b>${MONTHS[d.getMonth()]} ${d.getFullYear()}</b><span>${inMonth.length} משמרות · <span class="ltr">${fmtDur(t.net)}</span> · ${fmtMoney0(t.pay)}</span></div>`;
+      }
+      const net = netOf(s);
+      html += `
+      <button class="shift-row" data-act="edit-shift" data-id="${s.id}">
+        <div class="sr-main">
+          <div class="sr-date">${fmtDate(s.start)}</div>
+          <div class="sr-times"><span class="ltr">${fmtClock(s.start)}–${fmtClock(s.end)}</span>${s.breakMs ? ` · הפסקות ${fmtDur(s.breakMs)}` : ''}</div>
+        </div>
+        <div class="sr-left">
+          <div class="sr-hours ltr">${fmtDur(net)}</div>
+          <div class="sr-pay">${fmtMoney(payOf(net, s.rate))}</div>
+        </div>
+      </button>`;
+    }
+    html += `<p class="hint">אפשר ללחוץ על משמרת כדי לתקן שעות או למחוק אותה.</p>`;
+  }
+  v.innerHTML = html;
+}
+
+function renderEmployees() {
+  const v = $('#view-employees');
+  let html = `<h2>עובדים</h2>`;
+  if (!db.employees.length) {
+    html += `<div class="empty">עוד אין עובדים. כל עובד מקבל שכר לשעה משלו, שעון משלו והיסטוריה משלו.</div>`;
+  }
+  for (const e of db.employees) {
+    const a = activeOf(e.id), st = statusOf(a);
+    const t = shiftsOf(e.id).reduce((acc, s) => ({ net: acc.net + netOf(s), pay: acc.pay + payOf(netOf(s), s.rate) }), { net: 0, pay: 0 });
+    const stBadge = st === 'working' ? `<span class="mini-badge on">במשמרת</span>`
+                  : st === 'break'   ? `<span class="mini-badge brk">בהפסקה</span>` : '';
+    const selBadge = e.id === db.currentId ? `<span class="mini-badge sel">נבחר/ת</span>` : '';
+    html += `
+    <div class="card emp-card">
+      <button class="avatar" data-act="select-emp" data-id="${e.id}" aria-label="בחירת ${esc(e.name)}">${esc(e.name.trim().charAt(0) || '?')}</button>
+      <div class="emp-main">
+        <div class="emp-name">${esc(e.name)} ${stBadge}${selBadge}</div>
+        <div class="emp-sub">₪${fmtRate(e.rate)} לשעה${t.net ? ` · סה״כ <span class="ltr">${fmtDur(t.net)}</span> · ${fmtMoney0(t.pay)}` : ''}</div>
+      </div>
+      <div class="emp-actions">
+        ${e.id !== db.currentId ? `<button class="icon-btn" data-act="select-emp" data-id="${e.id}" aria-label="בחירה">${I.check}</button>` : ''}
+        <button class="icon-btn" data-act="edit-emp" data-id="${e.id}" aria-label="עריכה">${I.pencil}</button>
+        <button class="icon-btn danger" data-act="del-emp" data-id="${e.id}" aria-label="מחיקה">${I.trash}</button>
+      </div>
+    </div>`;
+  }
+  html += `<div class="actions mt"><button class="btn ghost" data-act="add-emp">${I.plus} הוספת עובד</button></div>`;
+  v.innerHTML = html;
+}
+
+/* ================= טיק שנייה ================= */
+function tick() {
+  const e = cur(); if (!e) return;
+  const a = activeOf(e.id);
+  if (!a) { document.title = 'שעון עבודה — מעקב שעות ושכר'; return; }
+  const now = Date.now();
+  const c = calcActive(a, now);
+  const st = statusOf(a);
+  const net = $('#live-net'), pay = $('#live-pay'), sub = $('#live-sub'), open = $('#tl-open');
+  if (net) net.textContent = fmtDur(c.net, true);
+  if (pay) pay.textContent = fmtMoney(payOf(c.net, e.rate));
+  if (sub) sub.textContent = `ברוטו ${fmtDur(c.gross)} · הפסקות ${fmtDur(c.breakMs)}`;
+  if (open) {
+    const b = a.breaks.find(x => !x.end);
+    if (b) open.textContent = fmtDur(now - b.start);
+  }
+  document.title = `${fmtDur(c.net)} · ${st === 'break' ? 'בהפסקה' : 'במשמרת'} — שעון עבודה`;
+  // חציית סף 16 שעות מציגה את אזהרת ה"שכחת לצאת"
+  if ((now - a.start > LONG_SHIFT_MS) !== longShiftShown) renderClock();
+}
+setInterval(tick, 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) renderAll(); });
+
+/* ================= אירועים ================= */
+document.addEventListener('click', ev => {
+  const t = ev.target.closest('[data-act],[data-close]');
+  if (!t) return;
+  if (t.dataset.close) { const d = document.getElementById(t.dataset.close); if (d) d.close(); return; }
+  const id = t.dataset.id;
+  switch (t.dataset.act) {
+    case 'tab':          document.body.dataset.view = t.dataset.view; renderAll(); break;
+    case 'clock-in':     clockIn(); break;
+    case 'break':        startBreak(); break;
+    case 'resume':       endBreak(); break;
+    case 'clock-out':    clockOut(); break;
+    case 'cancel-shift': cancelShift(); break;
+    case 'add-emp':      openEmpDlg(null); break;
+    case 'edit-emp':     openEmpDlg(id); break;
+    case 'del-emp':      deleteEmployee(id); break;
+    case 'select-emp':   db.currentId = id; save(); break;
+    case 'edit-shift':   openShiftDlg(id); break;
+    case 'manual-shift': openShiftDlg(null); break;
+    case 'export':       exportCSV(); break;
+  }
+});
+$('#emp-select').addEventListener('change', ev => { db.currentId = ev.target.value; save(); });
+
+renderAll();
+</script>
+</body>
+</html>
