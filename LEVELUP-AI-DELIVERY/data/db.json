@@ -1,0 +1,325 @@
+{
+  "users": [
+    {
+      "id": "usr_mtfzqzon_6c3b28cca38f",
+      "email": "admin@levelup.local",
+      "passwordHash": "d0a2af790b702c90de12270e3ecfc29f:9941f11d8b9ff13c9266c3ed714b791a94e5de805bd24b84c294818a18dc3bfdfae8f45ec5b4c416832bd8223653df6d1e58452f5ab2d62a3023c13d5d2cf59c",
+      "role": "admin",
+      "emailVerified": true,
+      "created_at": "2026-08-30T15:55:36.478Z",
+      "updated_at": "2026-08-30T15:55:36.489Z"
+    },
+    {
+      "id": "usr_mtfzqzoo_e6a6aba8723c",
+      "email": "demo@levelup.local",
+      "passwordHash": "0e9742846384f5c8c7a665c6f0f0765e:f23d7ac30eb42d512129e3538457f69cdd06398f0bdad76027abe56cc9844c9aab18f3f3caabb24d2d68e552c20384415b8e1e0d6737ede548c2eed7e1996200",
+      "role": "user",
+      "emailVerified": true,
+      "created_at": "2026-08-30T15:55:36.563Z",
+      "updated_at": "2026-08-30T15:55:36.563Z"
+    },
+    {
+      "id": "usr_mtfzqzoo_f3de565a60a3",
+      "email": "basic@levelup.local",
+      "passwordHash": "90ee9cd55172f2afe4397d096b45ec88:ca15905647a3249f42dfbf406c8b2c2ddb97bfb040c192c8d32b0fd38ae33e4cee04eae7f3828e60be8fa18acca11ffcebcd8d42a2a58f969cf8181fc3ebcc5c",
+      "role": "user",
+      "emailVerified": true,
+      "created_at": "2026-08-30T15:55:36.604Z",
+      "updated_at": "2026-08-30T15:55:36.604Z"
+    }
+  ],
+  "profiles": [
+    {
+      "userId": "usr_mtfzqzon_6c3b28cca38f",
+      "displayName": "מנהל LEVELUP",
+      "birthYear": 1995,
+      "planId": "pro",
+      "xp": 4200,
+      "coins": 810,
+      "level": 9,
+      "streak": 12,
+      "privacy": "private",
+      "locale": "he",
+      "coachStyle": "professional",
+      "theme": "dark",
+      "created_at": "2026-08-30T15:55:36.604Z",
+      "updated_at": "2026-08-30T15:55:36.604Z"
+    },
+    {
+      "userId": "usr_mtfzqzoo_e6a6aba8723c",
+      "displayName": "נועם הדגמה",
+      "birthYear": 2011,
+      "planId": "free",
+      "xp": 680,
+      "coins": 96,
+      "level": 3,
+      "streak": 4,
+      "privacy": "private",
+      "locale": "he",
+      "coachStyle": "energetic",
+      "theme": "dark",
+      "created_at": "2026-08-30T15:55:36.604Z",
+      "updated_at": "2026-08-30T15:55:36.604Z"
+    },
+    {
+      "userId": "usr_mtfzqzoo_f3de565a60a3",
+      "displayName": "דנה Basic",
+      "birthYear": 2007,
+      "planId": "basic",
+      "xp": 1450,
+      "coins": 220,
+      "level": 5,
+      "streak": 9,
+      "privacy": "private",
+      "locale": "he",
+      "coachStyle": "supportive",
+      "theme": "dark",
+      "created_at": "2026-08-30T15:55:36.604Z",
+      "updated_at": "2026-08-30T15:55:36.604Z"
+    }
+  ],
+  "parental_consents": [
+    {
+      "id": "pc_mtfzqzvg_9a37f8e91d69",
+      "userId": "usr_mtfzqzoo_e6a6aba8723c",
+      "guardianEmail": "parent.demo@levelup.local",
+      "status": "approved_demo",
+      "verified_at": "2026-08-30T15:55:36.604Z",
+      "created_at": "2026-08-30T15:55:36.604Z",
+      "updated_at": "2026-08-30T15:55:36.604Z"
+    }
+  ],
+  "plans": [],
+  "plan_features": [],
+  "subscriptions": [],
+  "learning_paths": [],
+  "path_enrollments": [
+    {
+      "id": "enr_mtfzqzvg_6ceee6a08efb",
+      "userId": "usr_mtfzqzoo_e6a6aba8723c",
+      "pathSlug": "first-website-7-days",
+      "progress": 32,
+      "started_at": "2026-08-30T15:55:36.604Z",
+      "targetDate": "2026-09-05",
+      "active": true,
+      "completedTaskIds": [
+        "html",
+        "nav"
+      ],
+      "created_at": "2026-08-30T15:55:36.604Z",
+      "updated_at": "2026-08-30T15:55:36.604Z"
+    }
+  ],
+  "chapters": [],
+  "lessons": [],
+  "tasks": [],
+  "task_submissions": [],
+  "ai_coach_messages": [],
+  "skills": [],
+  "user_skills": [],
+  "xp_events": [
+    {
+      "id": "xp_mtfzqzvg_7b06fdb67578",
+      "userId": "usr_mtfzqzoo_e6a6aba8723c",
+      "amount": 180,
+      "reason": "demo_seed",
+      "created_at": "2026-08-30T15:55:36.604Z"
+    }
+  ],
+  "achievements": [
+    {
+      "id": "first-task",
+      "title": "הצעד הראשון",
+      "description": "השלמת משימה ראשונה"
+    },
+    {
+      "id": "streak-3",
+      "title": "רצף מתחיל",
+      "description": "שלושה ימי למידה רצופים"
+    },
+    {
+      "id": "game-first",
+      "title": "שחקן לומד",
+      "description": "סיום Daily 3D Quest"
+    }
+  ],
+  "user_achievements": [
+    {
+      "id": "ua_mtfzqzvh_d8311dc6a49d",
+      "userId": "usr_mtfzqzoo_e6a6aba8723c",
+      "achievementId": "first-task",
+      "created_at": "2026-08-30T15:55:36.605Z"
+    },
+    {
+      "id": "ua_mtfzqzvh_e6e1c3734fe0",
+      "userId": "usr_mtfzqzoo_e6a6aba8723c",
+      "achievementId": "streak-3",
+      "created_at": "2026-08-30T15:55:36.605Z"
+    }
+  ],
+  "streaks": [],
+  "friendships": [],
+  "challenges": [
+    {
+      "id": "challenge_mtfzqzvh_146d9e452093",
+      "creatorId": "usr_mtfzqzon_6c3b28cca38f",
+      "kind": "weekly",
+      "title": "משימת השבוע: 3 צעדים ברצף",
+      "description": "השלם שלוש משימות לימוד במהלך השבוע ושמור על רצף.",
+      "status": "active",
+      "starts_at": "2026-08-30T15:55:36.605Z",
+      "ends_at": "2026-09-06T15:55:36.605Z",
+      "created_at": "2026-08-30T15:55:36.605Z",
+      "updated_at": "2026-08-30T15:55:36.605Z"
+    }
+  ],
+  "challenge_participants": [],
+  "marketplace_paths": [
+    {
+      "id": "mp_mtfzqzvh_ec3de8a20c2c",
+      "pathSlug": "first-website-7-days",
+      "creatorId": "usr_mtfzqzon_6c3b28cca38f",
+      "title": "בניית אתר ראשון בשבעה ימים",
+      "description": "מסלול מעשי ומדורג: לפרסם אתר רספונסיבי עם HTML, CSS וניווט",
+      "category": "תכנות",
+      "difficulty": "beginner",
+      "durationDays": 7,
+      "price": 0,
+      "rating": 4.6,
+      "learners": 120,
+      "status": "approved",
+      "updated_at": "2026-08-30T15:55:36.605Z",
+      "created_at": "2026-08-30T15:55:36.605Z"
+    },
+    {
+      "id": "mp_mtfzqzvh_74113e03e412",
+      "pathSlug": "first-app-30-days",
+      "creatorId": "usr_mtfzqzon_6c3b28cca38f",
+      "title": "בניית אפליקציה ראשונה ב־30 יום",
+      "description": "מסלול מעשי ומדורג: לפרסם Web App עם משתמשים, נתונים ובדיקות",
+      "category": "בניית אפליקציות",
+      "difficulty": "beginner",
+      "durationDays": 30,
+      "price": 0,
+      "rating": 4.55,
+      "learners": 157,
+      "status": "approved",
+      "updated_at": "2026-08-30T15:55:36.605Z",
+      "created_at": "2026-08-30T15:55:36.605Z"
+    },
+    {
+      "id": "mp_mtfzqzvh_b711b9cc7a96",
+      "pathSlug": "first-3d-game",
+      "creatorId": "usr_mtfzqzon_6c3b28cca38f",
+      "title": "בניית משחק 3D ראשון",
+      "description": "מסלול מעשי ומדורג: לבנות משחק WebGL קצר עם שליטה, ניקוד וסיום",
+      "category": "בניית משחקים",
+      "difficulty": "beginner",
+      "durationDays": 21,
+      "price": 0,
+      "rating": 4.5,
+      "learners": 194,
+      "status": "approved",
+      "updated_at": "2026-08-30T15:55:36.605Z",
+      "created_at": "2026-08-30T15:55:36.605Z"
+    },
+    {
+      "id": "mp_mtfzqzvh_7f105421c635",
+      "pathSlug": "spoken-english",
+      "creatorId": "usr_mtfzqzon_6c3b28cca38f",
+      "title": "אנגלית מדוברת למתחילים",
+      "description": "מסלול מעשי ומדורג: לנהל שיחה בסיסית של שתי דקות",
+      "category": "אנגלית",
+      "difficulty": "beginner",
+      "durationDays": 28,
+      "price": 0,
+      "rating": 4.449999999999999,
+      "learners": 231,
+      "status": "approved",
+      "updated_at": "2026-08-30T15:55:36.605Z",
+      "created_at": "2026-08-30T15:55:36.605Z"
+    },
+    {
+      "id": "mp_mtfzqzvh_72a715d6a1ca",
+      "pathSlug": "video-basics",
+      "creatorId": "usr_mtfzqzon_6c3b28cca38f",
+      "title": "יסודות עריכת וידאו",
+      "description": "מסלול מעשי ומדורג: לערוך סרטון של 60 שניות עם קצב, קול וכתוביות",
+      "category": "עריכת סרטונים",
+      "difficulty": "beginner",
+      "durationDays": 21,
+      "price": 0,
+      "rating": 4.3999999999999995,
+      "learners": 268,
+      "status": "approved",
+      "updated_at": "2026-08-30T15:55:36.605Z",
+      "created_at": "2026-08-30T15:55:36.605Z"
+    },
+    {
+      "id": "mp_mtfzqzvh_ac072c8636ba",
+      "pathSlug": "ai-tools",
+      "creatorId": "usr_mtfzqzon_6c3b28cca38f",
+      "title": "התחלה עם כלי AI",
+      "description": "מסלול מעשי ומדורג: לבחור כלי AI נכון ולבנות workflow בטוח",
+      "category": "כלי AI",
+      "difficulty": "beginner",
+      "durationDays": 14,
+      "price": 9,
+      "rating": 4.35,
+      "learners": 305,
+      "status": "approved",
+      "updated_at": "2026-08-30T15:55:36.605Z",
+      "created_at": "2026-08-30T15:55:36.605Z"
+    },
+    {
+      "id": "mp_mtfzqzvh_23f58b602931",
+      "pathSlug": "content-channel",
+      "creatorId": "usr_mtfzqzon_6c3b28cca38f",
+      "title": "יצירת ערוץ תוכן",
+      "description": "מסלול מעשי ומדורג: להקים ערוץ עם נושא, פורמט ולוח פרסום",
+      "category": "יצירת תוכן",
+      "difficulty": "beginner",
+      "durationDays": 30,
+      "price": 15,
+      "rating": 4.3,
+      "learners": 342,
+      "status": "approved",
+      "updated_at": "2026-08-30T15:55:36.605Z",
+      "created_at": "2026-08-30T15:55:36.605Z"
+    },
+    {
+      "id": "mp_mtfzqzvh_a6a3f2973993",
+      "pathSlug": "youth-entrepreneurship",
+      "creatorId": "usr_mtfzqzon_6c3b28cca38f",
+      "title": "יסודות יזמות לנוער",
+      "description": "מסלול מעשי ומדורג: לבדוק רעיון עסקי קטן עם לקוח ראשון באופן בטוח",
+      "category": "יזמות ועסקים",
+      "difficulty": "beginner",
+      "durationDays": 28,
+      "price": 19,
+      "rating": 4.25,
+      "learners": 379,
+      "status": "approved",
+      "updated_at": "2026-08-30T15:55:36.605Z",
+      "created_at": "2026-08-30T15:55:36.605Z"
+    }
+  ],
+  "marketplace_sales": [],
+  "reviews": [],
+  "favorites": [],
+  "daily_games": [],
+  "daily_game_templates": [],
+  "daily_game_questions": [],
+  "daily_game_attempts": [],
+  "game_events": [],
+  "leaderboards": [],
+  "cosmetic_items": [],
+  "user_inventory": [],
+  "orders": [],
+  "payment_proofs": [],
+  "notifications": [],
+  "reports": [],
+  "admin_actions": [],
+  "password_resets": [],
+  "email_verifications": []
+}
